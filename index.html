@@ -5108,6 +5108,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               if(playing&&!raf&&!document.hidden)raf=requestAnimationFrame(loop);
              }
              /* ---- 操作 ---- */
+             {const noReact=e=>{e.preventDefault()};['ggl','gview','gcv','bgc'].forEach(function(id){const el=$(id);if(!el)return;el.style.touchAction='none';el.style.webkitTapHighlightColor='transparent';el.style.webkitTouchCallout='none';el.style.userSelect='none';el.style.webkitUserSelect='none';el.addEventListener('touchstart',noReact,{passive:false});el.addEventListener('pointerdown',noReact);el.addEventListener('click',noReact);el.addEventListener('dblclick',noReact);el.addEventListener('contextmenu',noReact);});}
              const seekEl=$('seek');seekEl.min=Math.round(-LEAD*100);seekEl.max=Math.round(dur*100);seekEl.step=1;$('tend').textContent=fmt(dur);
              seekEl.oninput=()=>seek(+seekEl.value/100);
              const endDrag=()=>{if(drag){drag=false;if(playing)aStart()}};seekEl.addEventListener('pointerdown',()=>drag=true);addEventListener('pointerup',endDrag);seekEl.addEventListener('change',endDrag);
