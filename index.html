@@ -2,7 +2,7 @@
 <html lang="ja">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta id="vpMeta" name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>プロセカ 譜面ビューア</title>
     <style>
       :root{color-scheme:light;--ink:#27324a;--mut:#74829f;--acc:#2fbfae;--ln:#dde8f6;--bg2:#f4f8fd}
@@ -5109,6 +5109,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              }
              /* ---- 操作 ---- */
              {const noReact=e=>{e.preventDefault()};['ggl','gview','gcv','bgc'].forEach(function(id){const el=$(id);if(!el)return;el.style.touchAction='none';el.style.webkitTapHighlightColor='transparent';el.style.webkitTouchCallout='none';el.style.userSelect='none';el.style.webkitUserSelect='none';el.addEventListener('touchstart',noReact,{passive:false});el.addEventListener('pointerdown',noReact);el.addEventListener('click',noReact);el.addEventListener('dblclick',noReact);el.addEventListener('contextmenu',noReact);});}
+             {const zNo=e=>{e.preventDefault()};addEventListener('gesturestart',zNo);addEventListener('gesturechange',zNo);addEventListener('wheel',function(e){if(e.ctrlKey)e.preventDefault()},{passive:false});addEventListener('touchmove',function(e){if(e.touches&&e.touches.length>1)e.preventDefault()},{passive:false});document.documentElement.style.touchAction='manipulation';}
              const seekEl=$('seek');seekEl.min=Math.round(-LEAD*100);seekEl.max=Math.round(dur*100);seekEl.step=1;$('tend').textContent=fmt(dur);
              seekEl.oninput=()=>seek(+seekEl.value/100);
              const endDrag=()=>{if(drag){drag=false;if(playing)aStart()}};seekEl.addEventListener('pointerdown',()=>drag=true);addEventListener('pointerup',endDrag);seekEl.addEventListener('change',endDrag);
@@ -5160,7 +5161,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              const{sprites,...data}=D,si=songInfo,tabTitle=esc(songLabel||S.meta.TITLE||'譜面');data.susText=sus;
              data.mid=si&&si.id!=null?si.id:null;data.jk=si&&si.jk?String(si.jk):null;data.nsp=window.__NSP&&window.__NSP.ready?1:0;data.fk={V:FK_V,D:FK_D,C:FK_C,G:FK_G,T:FK_T,O:FK_O}; /* ゲーム画面のフリック矢印も、譜面表示と同じ実機の矢印データで描く */data.fs=si&&+si.fs>0?+si.fs:0;const json=JSON.stringify(data).replace(/</g,'\\u003c').replace(/\u2028/g,'\\u2028').replace(/\u2029/g,'\\u2029');
              const songHTML=`<div class="song">${si?`<img src="${esc(((IMG.done.get(si.jk)||{}).src)||si.jk)}" alt="" referrerpolicy="no-referrer">`:''}<div><b>${esc(si?si.title:(S.meta.TITLE||'譜面'))}</b>${si?`<span class="lv" style="background:${DCOL[si.diff]||'#74829f'}">${esc(si.diff.toUpperCase())}${si.level!=null?` Lv${esc(si.level)}`:''}</span>`:''}</div></div>`;
-             w.document.write(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>▶ ${tabTitle}</title>
+             w.document.write(`<!doctype html><html lang="ja"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no"><title>▶ ${tabTitle}</title>
              <style>
               *{box-sizing:border-box}body{margin:0;background:#101827;color:#e5edf7;font:13px system-ui,"Hiragino Sans","Noto Sans JP",sans-serif;height:100vh;height:100dvh;display:flex;flex-direction:column;overflow:hidden}
               header{flex:none;display:flex;align-items:center;gap:10px;padding:8px 12px;background:#18263a;border-bottom:1px solid #344b66}
@@ -5215,7 +5216,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
             };
             /* ---------- 拡大表示・譜面再生：別タブを開かず、同じタブの全画面レイヤー（iframe）で表示する ----------
                開く時に履歴を1つ積む（URLは変えない）ので、ブラウザの「戻る」でもレイヤーが閉じて元の画面に戻る。 */
-            let LY=null,lyY=0,lyP=false;
+            let LY=null,lyY=0,lyP=false,vpSave=null;
             function openLayer(){
              if(LY)return null;
              const box=document.createElement('div'),fr=document.createElement('iframe');
@@ -5231,6 +5232,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              if(!LY)return;
              const box=LY,pushed=lyP;LY=null;lyP=false;
              try{const p=box.firstChild.contentWindow.__pl;if(p)p.setPlay(false)}catch(e){} /* 再生中なら止めてから閉じる */
+             if(vpSave!==null){const vm=document.getElementById('vpMeta');if(vm)vm.setAttribute('content',vpSave);vpSave=null}
              box.remove();document.documentElement.style.overflow='';scrollTo(0,lyY);
              try{if(box._ret)box._ret.focus()}catch(e){}
              if(!pop&&pushed)history.back(); /* 開く時に積んだ履歴だけ戻す（history.state は再読み込み後も残るため使わない） */
@@ -5250,6 +5252,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
             $('#goP').onclick=()=>{
              if(!sus.trim()||!lastR){st('譜面再生にはSUSの解析が必要です（画像表示では使えません）');return}
              const w=openLayer();if(!w)return;
+             {const vm=document.getElementById('vpMeta');if(vm){vpSave=vm.getAttribute('content');vm.setAttribute('content','width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no')}}
              try{openPlayer(w);w.focus()}catch(e){closeLayer();st('譜面再生の生成エラー: '+e.message);console.error(e)}
             };
             $('#goR').onclick=()=>{
