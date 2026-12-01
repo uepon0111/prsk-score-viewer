@@ -54,6 +54,8 @@
       .cbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:10px 0}
       #s-chart{display:flex;flex-direction:column;height:calc(100dvh - 80px);min-height:560px}#s-chart>.card{flex:none}#s-chart>#bk{align-self:flex-start;flex:none}#chart{flex:1;min-height:260px;overflow:auto;background:#111827;border-radius:12px;color:#c4d2e4}
       .msg{padding:30px}#chart img.sv{display:block;height:auto}
+      #ogChart{min-height:560px;overflow:auto;background:#111827;border-radius:12px;color:#e5edf7}
+      #ogSus{width:100%;padding:8px 10px;border:1px solid var(--ln);border-radius:8px;font:inherit;font-family:ui-monospace,Menlo,Consolas,monospace;min-height:180px;resize:vertical;background:#fbfdff;color:inherit}
       #p-settings h2{font-size:16px;margin:0 0 14px}
       #p-settings h3{font-size:13px;margin:20px 0 14px;padding-bottom:6px;border-bottom:1px solid var(--ln)}
       #p-settings h2+h3,#p-settings .psg h3{margin-top:0}
@@ -166,6 +168,7 @@
       <a href="#home" data-p="home">ホーム</a>
       <a href="#songs" data-p="songs">曲を探す</a>
       <a href="#settings" data-p="settings">設定</a>
+      <a href="#original" data-p="original">オリジナル譜面</a>
     </nav>
     <main>
       <section id="p-home" class="pg">
@@ -418,6 +421,40 @@
           </div>
           <p class="mut" id="kcMsg" role="status"></p>
         </div>
+      </section>
+      <section id="p-original" class="pg" hidden="">
+        <div class="card">
+          <h2>オリジナル譜面</h2>
+          <p class="mut">自分のSUSデータを入れて、既存の譜面と同じ描画（parseSUS / render）で表示します。ファイルも貼り付けたテキストも、ブラウザ内でのみ読み込み、サーバーには送信しません。音源・ジャケットがないため、譜面再生は音なしで譜面だけが流れます。</p>
+          <div class="fld">
+            <label for="ogTitle"><span>タイトル（任意）</span></label>
+            <input id="ogTitle" type="text" placeholder="例：自作譜面" />
+          </div>
+          <div class="fld">
+            <label for="ogFile"><span>SUSファイル（.sus / .txt）</span></label>
+            <input id="ogFile" type="file" accept=".sus,.txt,text/plain" />
+          </div>
+          <div class="fld">
+            <label for="ogSus"><span>SUSテキストを貼り付け</span></label>
+            <textarea id="ogSus" rows="10" placeholder="#TITLE 自作譜面&#10;#BPM01: 120&#10;#00002: 4&#10;#00008: 01&#10;#00011: 11"></textarea>
+          </div>
+          <div class="cbar">
+            <button id="ogDraw">描画する</button>
+            <button id="ogClear" class="g">クリア</button>
+          </div>
+          <p class="mut" id="ogMsg" role="status"></p>
+          <div class="mut" id="ogStats"></div>
+        </div>
+        <div class="card" id="ogResult" hidden="">
+          <div class="info" id="ogInfo"></div>
+          <div class="cbar">
+            <button id="ogGoR">拡大表示</button>
+            <button id="ogGoP">譜面再生</button>
+            <button id="ogDlSvg" class="g">SVGで保存</button>
+            <button id="ogDlPng" class="g">PNGで保存</button>
+          </div>
+        </div>
+        <div id="ogChart"></div>
       </section>
     </main>
     <div id="st" role="status" hidden=""></div>
@@ -1240,6 +1277,62 @@
             }
             const doSave=f=>lastR?saveChart(lastR,f,`${cur.title}_${curD}`):st('保存にはSUSの解析表示が必要です（画像表示では使えません）');
             $('#dlSvg').onclick=()=>doSave('svg');$('#dlPng').onclick=()=>doSave('png');
+
+            /* ================= オリジナル譜面（SUSファイル / 貼り付け） =================
+               既存の譜面表示とまったく同じ parseSUS / render を使う。曲一覧からの
+               読み込み（loadChart / drawChart）とは違い、曲ID・難易度・配信元を
+               一切使わない。タップ種別 1-8、方向、スライド/ガイドの鎖、継承、
+               パススルー中継点、隠しトレースなどの区別は parseSUS 側が持つため、
+               ここでは SUS テキストをそのまま渡すだけにする。 */
+            function ogCountText(S,R){
+              const c=R.cnt||{};
+              const parts=[`タップ ${c.tap||0}`,`クリティカル ${c.crit||0}`,`フリック ${c.flick||0}`,`ロング始点 ${c.hold||0}`,`中継点 ${c.relay||0}`,`トレース ${c.trace||0}`,`ダメージ ${c.dmg||0}`,`ホールドティック ${c.longTick||0}`];
+              return `コンボ ${R.combo||0} ／ ${parts.join(' ／ ')} ／ チェーン ${S.stats?S.stats.chains:0}本`;
+            }
+            function ogToFirst(){
+              const b=$('#ogChart');let on=true;
+              ['wheel','touchstart','pointerdown','keydown'].forEach(e=>b.addEventListener(e,()=>{on=false},{once:true,passive:true}));
+              const go=()=>{if(on)toStart(b,lastR)};
+              go();requestAnimationFrame(go);[120,350,900].forEach(x=>setTimeout(go,x));
+            }
+            function drawOriginalChart(text){
+              const src=typeof text==='string'?text:($('#ogSus').value||'');
+              const msg=$('#ogMsg'),stats=$('#ogStats');
+              if(!src.trim()){msg.textContent='SUSデータを入力してください（ファイルを選ぶか、テキストを貼り付けてください）。';return false}
+              if(!isSUS(src)){msg.textContent='SUS形式に見えません。「#」で始まる譜面行（#BPM01: や #00011: など）を含むテキストを入れてください。';return false}
+              let S,R;
+              try{S=parseSUS(src)}catch(e){msg.textContent='解析エラー: '+e.message;console.error(e);return false}
+              try{R=render(S,cfg.zm,cfg.bpc,0,0,vs())}catch(e){msg.textContent='描画エラー: '+e.message;console.error(e);return false}
+              try{cancel()}catch(e){}
+              sus=src;lastR=R;dirty=false;key='';cur=null;curD=null;
+              const title=($('#ogTitle').value||'').trim()||S.meta.TITLE||'オリジナル譜面';
+              lastName=title+'_original';songLabel=title+' オリジナル';
+              songInfo={jk:'',id:null,fs:0,title,diff:'original',level:null};
+              $('#ogChart').innerHTML=R.svg;
+              $('#ogResult').hidden=false;
+              $('#ogInfo').innerHTML=`<div><h3>${esc(title)}</h3><div class="mut">オリジナル譜面 ／ ${esc(ogCountText(S,R))}</div></div>`;
+              stats.textContent=ogCountText(S,R);
+              const warns=S.stats&&S.stats.warnings?S.stats.warnings:[];
+              msg.textContent=warns.length?('注意：'+warns.join(' ／ ')):'描画しました。';
+              ogToFirst();st('');
+              return true;
+            }
+            $('#ogDraw').onclick=()=>drawOriginalChart();
+            $('#ogFile').addEventListener('change',async e=>{
+              const f=e.target.files&&e.target.files[0];if(!f)return;
+              try{$('#ogSus').value=await f.text();drawOriginalChart()}
+              catch(err){$('#ogMsg').textContent='ファイルを読めませんでした: '+(err&&err.message||'不明なエラー')}
+            });
+            $('#ogClear').onclick=()=>{
+              $('#ogSus').value='';$('#ogTitle').value='';$('#ogFile').value='';
+              $('#ogChart').replaceChildren();$('#ogResult').hidden=true;
+              $('#ogMsg').textContent='';$('#ogStats').textContent='';
+              sus='';lastR=null;songInfo=null;songLabel='';lastName='score';
+            };
+            $('#ogGoR').onclick=()=>{if(!sus.trim()||!lastR){$('#ogMsg').textContent='先に「描画する」で譜面を表示してください。';return}$('#goR').click()};
+            $('#ogGoP').onclick=()=>{if(!sus.trim()||!lastR){$('#ogMsg').textContent='先に「描画する」で譜面を表示してください。';return}$('#goP').click()};
+            $('#ogDlSvg').onclick=()=>{if(!lastR){$('#ogMsg').textContent='先に「描画する」で譜面を表示してください。';return}saveChart(lastR,'svg',lastName)};
+            $('#ogDlPng').onclick=()=>{if(!lastR){$('#ogMsg').textContent='先に「描画する」で譜面を表示してください。';return}saveChart(lastR,'png',lastName)};
 
             /* ================= 譜面再生（同じタブの全画面レイヤー） =================
                ・タイミング：小節→拍→秒（拍子変更・BPM変更を反映）
@@ -5383,7 +5476,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
             document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(nav.classList.contains('open')){setNav(false);$('#menu').focus()}});
 
             /* ---- Router: #home / #songs / #songs/ID / #songs/ID/DIFF / #settings ---- */
-            const TITLES={home:'ホーム',songs:'曲を探す',settings:'設定'};
+            const TITLES={home:'ホーム',songs:'曲を探す',settings:'設定',original:'オリジナル譜面'};
             function route(){
               const[p0,id,d]=location.hash.slice(1).split('/'),p=TITLES[p0]?p0:'home';
               if(!$('#p-songs').hidden&&!$('#s-list').hidden)listY=$('#list').scrollTop;
@@ -5392,6 +5485,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               $$('#nav a').forEach(a=>a.dataset.p===p?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current'));
               $('#ttl').textContent=TITLES[p];document.title=TITLES[p]+' | プロセカ 譜面ビューア';
               if(p==='settings'){sync();drawPv();kcRefresh()}
+              if(p==='original'&&dirty&&sus&&$('#ogChart').children.length)drawOriginalChart(sus);
               if(p==='songs'){
                 const s=songs.find(x=>x.id==id),dd=s&&diffs[s.id]&&diffs[s.id][d]?d:null,stg=s?(dd?'chart':'diff'):'list';
                 ['list','diff','chart'].forEach(n=>$('#s-'+n).hidden=n!==stg);
