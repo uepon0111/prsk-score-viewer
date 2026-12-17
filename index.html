@@ -299,7 +299,7 @@
         <div id="mk-list">
           <div class="card">
             <h2>譜面メーカー</h2>
-            <p class="mut">公開されているカスタム譜面（谱面Maker）を検索して、通常の譜面と同じ平面表示・譜面再生・拡大表示で見られます。譜面データは Uni PJSK Viewer のAPI（api.unipjsk.com）から取得し、ブラウザ内で変換します。APIへ直接接続できない場合は、公開データの取得に公開CORSプロキシを代替経路として使います（認証情報や設定などは送信しません）。</p>
+            <p class="mut">公開されているカスタム譜面（谱面Maker）を検索して、通常の譜面と同じ平面表示・譜面再生・拡大表示で見られます。譜面データは Uni PJSK Viewer のAPI（api.unipjsk.com）から取得し、ブラウザ内で変換します。APIへ直接接続できない場合は、公開データの取得に公開プロキシ（corsfix / r.jina.ai など）を代替経路として使います（認証情報や設定などは送信しません）。</p>
             <div class="mk-tabs" role="tablist" aria-label="譜面メーカーの表示切替">
               <button type="button" role="tab" data-mktab="ranking" aria-selected="true">ランキング</button>
               <button type="button" role="tab" data-mktab="new" aria-selected="false">新着</button>
@@ -1737,16 +1737,35 @@
             /* ---- API取得レイヤー ----
                api.unipjsk.com は Uni 自身のオリジン以外への CORS 許可を返さないため、
                GitHub Pages から直接 fetch すると Failed to fetch になる。そこで
-               直接接続 → 公開CORSプロキシ（複数）の順に試し、応答の中身を検証して
+               直接接続 → 公開プロキシ（corsfix / r.jina.ai ほか複数）の順に試し、
+               応答の中身を検証して
                受け入れる。プロキシへ送るのは公開譜面データの取得URLだけで、
                認証情報・設定・ユーザー情報は送らない（credentials:'omit'）。 */
             /* mk-fetch-start */
+            /* r.jina.ai（リーダー系プロキシ）の応答は
+               「Title: … / URL Source: … / Markdown Content:<本文>」という
+               ラッパー付きで返るため、本文だけを取り出す。マーカーが無い・
+               位置が想定より後ろの場合はそのまま返し、後段の検証に委ねる。 */
+            function mkUnwrapJina(text){
+              const t=String(text);
+              const m=t.slice(0,2000).match(/Markdown Content:[ \t]*(\r?\n)?/);
+              let body=m?t.slice(m.index+m[0].length):t;
+              body=body.trim().replace(/^```[A-Za-z0-9_-]*\s*/,'').replace(/\s*```$/,'').trim();
+              return body;
+            }
+            /* scale は呼び出し側の timeoutMs に対する倍率。生きている可能性の
+               高い経路（corsfix / r.jina.ai）を前に置いて長めに待ち、停止中の
+               公開プロキシは後方で短めに試す（復活した場合の保険）。 */
             const MK_ROUTES=[
-              {id:'direct',wrap:u=>u},
-              {id:'codetabs',wrap:u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)},
-              {id:'allorigins',wrap:u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u)},
-              {id:'corslol',wrap:u=>'https://api.cors.lol/?url='+encodeURIComponent(u)},
-              {id:'corsproxy',wrap:u=>'https://corsproxy.io/?url='+encodeURIComponent(u)}
+              {id:'direct',scale:0.5,wrap:u=>u},
+              {id:'corsfix',scale:1,wrap:u=>'https://proxy.corsfix.com/?'+u},
+              {id:'jina',scale:1.25,wrap:u=>'https://r.jina.ai/'+u,unwrap:mkUnwrapJina},
+              {id:'codetabs',scale:0.5,wrap:u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)},
+              {id:'allorigins',scale:0.5,wrap:u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u)},
+              {id:'corslol',scale:0.5,wrap:u=>'https://api.cors.lol/?url='+encodeURIComponent(u)},
+              {id:'corsproxy',scale:0.5,wrap:u=>'https://corsproxy.io/?url='+encodeURIComponent(u)},
+              {id:'corseu',scale:0.5,wrap:u=>'https://cors.eu.org/'+u},
+              {id:'testcors',scale:0.5,wrap:u=>'https://test.cors.workers.dev/?'+u}
             ];
             const MK_ROUTE_KEY='prsk-mk-route',MK_ROUTE_TTL=6*60*60*1000;
             /* 前回成功した経路を覚え、一定時間はそれを先に試す（直接接続の失敗待ちを
@@ -1767,7 +1786,16 @@
             /* 一覧・検索の応答検証：期待する形のJSONでなければ次の経路へ回す
                （プロキシが200でHTMLエラーページを返す場合など）。 */
             function mkValidateMeta(text){
-              const data=JSON.parse(String(text).replace(/"userId"\s*:\s*(\d{16,})/g,'"userId":"$1"'));
+              const t=String(text).trim();
+              if(t[0]==='<')throw new Error('html response');
+              const parse=x=>JSON.parse(x.replace(/"userId"\s*:\s*(\d{16,})/g,'"userId":"$1"'));
+              let data;
+              try{data=parse(t)}catch(e){
+                /* ラッパーの残骸が混ざった場合はJSON本体だけを取り出して再試行 */
+                const a=t.indexOf('{'),b=t.lastIndexOf('}');
+                if(a<0||b<=a)throw e;
+                data=parse(t.slice(a,b+1));
+              }
               const ok=data&&typeof data==='object'&&
                 (Array.isArray(data.userCustomMusicScorePublishedList)||
                  (data.userCustomMusicScoreInfoJson&&typeof data.userCustomMusicScoreInfoJson==='object'));
@@ -1791,16 +1819,20 @@
             async function mkFetchText(url,validate,opts){
               opts=opts||{};
               const timeoutMs=opts.timeoutMs||12000,outer=opts.signal||null;
+              const deadline=Date.now()+(opts.deadlineMs||timeoutMs*4);
               const order=mkRouteOrder(mkReadRoute(),Date.now());
               let lastErr=null,notFound=false;
               for(let i=0;i<order.length;i++){
                 if(outer&&outer.aborted){const e=new Error('aborted');e.name='AbortError';throw e}
+                const remain=deadline-Date.now();
+                if(remain<=0)break;
                 if(i>0&&opts.onRetry)opts.onRetry(order[i],i);
                 const route=MK_ROUTES.find(r=>r.id===order[i]);
+                const routeMs=Math.min(timeoutMs*(route.scale||1),remain);
                 const ctl=typeof AbortController!=='undefined'?new AbortController():null;
                 const onOuterAbort=()=>{if(ctl)ctl.abort()};
                 if(outer&&ctl)outer.addEventListener('abort',onOuterAbort,{once:true});
-                const timer=ctl?setTimeout(()=>ctl.abort(),timeoutMs):null;
+                const timer=ctl?setTimeout(()=>ctl.abort(),routeMs):null;
                 try{
                   const r=await fetch(route.wrap(url),{credentials:'omit',referrerPolicy:'no-referrer',
                     signal:ctl?ctl.signal:undefined});
@@ -1812,8 +1844,9 @@
                     }
                     throw new Error('HTTP '+r.status+' via '+route.id);
                   }
-                  const text=await r.text();
+                  const rawText=await r.text();
                   if(outer&&outer.aborted){const e=new Error('aborted');e.name='AbortError';throw e}
+                  const text=route.unwrap?route.unwrap(rawText):rawText;
                   const value=validate(text);
                   mkRememberRoute(route.id);
                   return{value,text,route:route.id};
@@ -1897,7 +1930,7 @@
                 mk.items=[];mk.loadedKey='';
                 mkStatus(e&&e.mkNotFound
                   ?'譜面が見つかりませんでした。譜面IDを確認してください。'
-                  :'譜面一覧を取得できませんでした。直接接続と代替の接続方法（公開CORSプロキシ）をすべて試しましたが、Uni PJSK ViewerのAPIに接続できませんでした。時間をおいて再読み込みしてください。');
+                  :'譜面一覧を取得できませんでした。直接接続と代替の接続方法（公開プロキシ）をすべて試しましたが、Uni PJSK ViewerのAPIに接続できませんでした。時間をおいて再読み込みしてください。');
                 console.error(e);
               }
             }
@@ -2006,7 +2039,7 @@
               }catch(e){
                 if(my!==mk.chartReq||(e&&e.name==='AbortError'))return;
                 $('#mk-cst').textContent=(e&&e.message&&e.message.indexOf('all routes failed')===0)
-                  ?'譜面を開けませんでした。直接接続と代替の接続方法（公開CORSプロキシ）をすべて試しましたが、譜面データを取得できませんでした。時間をおいてもう一度お試しください。'
+                  ?'譜面を開けませんでした。直接接続と代替の接続方法（公開プロキシ）をすべて試しましたが、譜面データを取得できませんでした。時間をおいてもう一度お試しください。'
                   :'譜面を開けませんでした：'+e.message;
                 console.error(e);
               }

@@ -32,8 +32,10 @@ python3 -m http.server 8000
   譜面ではボーカル音源（デフォルト「なし」含む）も通常譜面と同じように使える。
   公式指定譜面など、本体パスを持たない項目は一覧に表示しない。
   なおAPI（api.unipjsk.com）は他オリジンへのCORS許可を返さないため、直接接続
-  できない場合は公開CORSプロキシ（codetabs / AllOrigins / cors.lol /
-  corsproxy.io）を代替経路として順に試し、応答の中身を検証して受け入れる。
+  できない場合は公開プロキシ（corsfix / r.jina.ai を優先し、codetabs /
+  AllOrigins / cors.lol / corsproxy.io なども後方で試す）を代替経路として
+  順に試し、応答の中身を検証して受け入れる。r.jina.ai の応答は
+  ラッパーを取り除いてから検証する。
   プロキシへ送るのは公開譜面データの取得URLだけで、認証情報・設定・
   ユーザー情報は送らない。成功した経路は一定時間記憶して次回から優先する。
 - `#cfg=<base64url JSON>` 形式（{sus, bgm, jacket, title, offset}）にも対応。
