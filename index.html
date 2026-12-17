@@ -5687,5 +5687,69 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               }catch(e){if(window.__ldFail)__ldFail();st('楽曲データを取得できません。通信状況を確認して再読み込みしてください')}
             })();
     </script>
+    <!-- ===== アプリの更新検知 =====
+         開いたときに、表示中の index.html（document.lastModified = 配信時の
+         Last-Modified）より新しい index.html が配信されていないかを HEAD で
+         確認する。キャッシュされた古い版を開いていて、サーバーに新しい版が
+         あれば通知バーを出し、「更新する」でキャッシュを回避して読み直す。
+         バージョン番号の手動更新は不要（index.html の更新を検知する）。 -->
+    <style>
+      #updBar{position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;width:max-content;max-width:calc(100vw - 24px);padding:10px 12px;background:#27324af2;color:#fff;border-radius:12px;box-shadow:0 8px 24px #1a2f5a44}
+      #updBar[hidden]{display:none}
+      #updBar span{font-weight:700}
+    </style>
+    <div id="updBar" role="alert" hidden>
+      <span>新しい版が公開されています</span>
+      <button id="updGo" type="button">更新する</button>
+      <button id="updLater" type="button" class="g">あとで</button>
+    </div>
+    <script>
+      (function(){
+        'use strict';
+        if(!/^https?:$/.test(location.protocol))return; /* file:// では確認しない */
+        var bar=document.getElementById('updBar');
+        if(!bar||!window.fetch||!window.URL)return;
+        var go=document.getElementById('updGo'),later=document.getElementById('updLater'),checked=false;
+        later.addEventListener('click',function(){bar.hidden=true}); /* 次に開いたときにまた知らせる */
+        go.addEventListener('click',function(){
+          go.disabled=true;go.textContent='更新中…';
+          var u=new URL(location.href);
+          u.searchParams.set('v',Date.now().toString(36)); /* キャッシュを回避して最新版を読み直す（#以降の画面は保持） */
+          location.replace(u.toString());
+        });
+        async function freshLastModified(){
+          var u=new URL(location.pathname,location.origin);
+          u.searchParams.set('__upd',Date.now().toString(36)); /* CDN・ブラウザのキャッシュを回避 */
+          var ac=window.AbortController?new AbortController():null;
+          var tm=ac?setTimeout(function(){ac.abort()},8000):0;
+          try{
+            var opt={cache:'no-store',credentials:'same-origin'};
+            if(ac)opt.signal=ac.signal;
+            var r=await fetch(u.toString(),Object.assign({method:'HEAD'},opt));
+            if(r.status===405||r.status===501){ /* HEAD 非対応の配信元では GET のヘッダだけ見る */
+              r=await fetch(u.toString(),opt);
+              if(r.body&&r.body.cancel)r.body.cancel().catch(function(){});
+            }
+            if(!r.ok)return 0;
+            return Date.parse(r.headers.get('last-modified')||'')||0;
+          }finally{clearTimeout(tm)}
+        }
+        async function check(){
+          if(checked)return;checked=true;
+          try{
+            var loaded=Date.parse(document.lastModified)||0;
+            if(!loaded)return;
+            var fresh=await freshLastModified();
+            /* 配信のたびに Last-Modified が現在時刻になる環境での誤検知を避けるため、
+               10秒以上新しい場合だけ「新しい版」とみなす */
+            if(fresh>loaded+10000)bar.hidden=false;
+          }catch(e){/* オフライン等では何もしない */}
+        }
+        function schedule(ms){setTimeout(check,ms)}
+        if(document.readyState==='complete')schedule(1200);
+        else addEventListener('load',function(){schedule(1200)});
+        addEventListener('pageshow',function(e){if(e.persisted){checked=false;schedule(300)}}); /* 戻る／復帰で開き直したときも確認 */
+      })();
+    </script>
   </body>
 </html>
