@@ -92,7 +92,7 @@
       .pgp{font-size:36px;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:#fff}.pgp small{margin-left:2px;font-size:15px;color:#8ef0e2}
       .pgn{padding:2px 10px;border-radius:999px;background:#2fbfae26;color:#8ef0e2;font-size:12px;font-weight:700;white-space:nowrap}
       .pgb{position:relative;height:8px;border-radius:99px;background:#24344f;overflow:hidden}
-      .pgb i{position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:inherit;overflow:hidden;background:linear-gradient(90deg,#2fbfae,#5eead4 50%,#8ab4ff);transition:width .7s cubic-bezier(.22,1,.36,1)}
+      .pgb i{position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:inherit;overflow:hidden;background:linear-gradient(90deg,#2fbfae,#5eead4 50%,#8ab4ff)} /* 幅は prog() が毎フレーム滑らかに更新する（CSS transition は使わない） */
       .pgb i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,#ffffff70 50%,transparent 70%);transform:translateX(-100%);animation:pgsh 1.6s ease-in-out infinite}
       .pgs ol{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0 0;padding:0;list-style:none}
       .pgs li{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:#6f84a6;transition:color .3s}
@@ -374,9 +374,10 @@
                 <select id="plDv">
                   <option value="sekai">セカイバージョン</option>
                   <option value="virtual_singer">バーチャルシンガーバージョン</option>
+                  <option value="none">なし（音源を取得しない）</option>
                 </select>
                 <div class="mut">
-                  譜面再生を開いたときに選ばれるボーカルです。選んだバージョンがない曲では、もう一方のバージョンを使います。
+                  譜面再生を開いたときに選ばれるボーカルです。選んだバージョンがない曲では、もう一方のバージョンを使います。「なし」ではボーカル音源を取得せず無音で開きます（再生画面で後からボーカルに切り替えられます）。
                 </div>
               </div>
               <div class="fld">
@@ -1014,15 +1015,28 @@
              ];
              window.__NSP_IMG=0;return`<div class="lg">${P.map(p=>`<div class="lgp">${p.map(([n,s])=>`<div class="lgc"><span class="lgv">${s}</span><span class="lgn">${wb(n)}</span></div>`).join('')}</div>`).join('')}</div>`;
             };const LEG=__LEG_BUILD();
-            async function decodeResponse(response){
-             let buf=await response.arrayBuffer();
+            const fmtB=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(2)+' MB';
+            /* 応答を少しずつ読み、受信バイト数を onBytes(受信済み, 総量) で知らせる。
+               圧縮配信（Content-Encoding あり）では Content-Length は圧縮後の
+               サイズで、reader は展開後のバイト列を返すため総量としては使えない。
+               その場合は総量 0（不明）として知らせる。 */
+            async function decodeResponse(response,onBytes){
+             let buf;
+             if(response.body&&response.body.getReader){
+              const total=+response.headers.get('content-length')||0;
+              const known=total&&!response.headers.get('content-encoding')?total:0;
+              const rd=response.body.getReader(),chunks=[];let rec=0;
+              for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);rec+=value.byteLength;if(onBytes)onBytes(rec,known)}
+              const all=new Uint8Array(rec);let off=0;for(const c of chunks){all.set(c,off);off+=c.byteLength}
+              buf=all.buffer;
+             }else buf=await response.arrayBuffer();
              if(buf.byteLength>2&&new Uint8Array(buf)[0]===0x1f&&new Uint8Array(buf)[1]===0x8b&&'DecompressionStream'in window){
               const stream=new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));buf=await new Response(stream).arrayBuffer();
              }
              return new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/,'');
             }
             async function fetchSUS(groups,on=()=>{}){
-             const fails=[],controllers=[];let svgHit=null;cancel=()=>controllers.forEach(c=>c.abort());
+             const fails=[],controllers=[];let svgHit=null,best=0,bestRec=0;cancel=()=>controllers.forEach(c=>c.abort());
              for(const[gi,urls]of groups.entries()){
               const lbl=gi?`（配信元 ${gi+1}/${groups.length}）`:'';
               on(0,gi?`別の配信元で再試行しています${lbl}`:'譜面データの配信元に接続しています');
@@ -1033,7 +1047,15 @@
                 try{
                  let r;try{r=await fetch(u,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'})}catch(e){fails.push(e.name==='AbortError'?'timeout':'通信/CORS');throw e}
                  if(!r.ok){fails.push('HTTP '+r.status);throw new Error('HTTP '+r.status)}
-                 on(1,'譜面データをダウンロードしています'+lbl);const text=await decodeResponse(r),type=(r.headers.get('content-type')||'').toLowerCase();
+                 on(1,'譜面データをダウンロードしています'+lbl,0);
+                 /* 受信バイト数で進捗を刻む。複数候補が競合しても進捗・表示バイト数が後戻りしないよう最大値だけを伝える。
+                    総量不明（圧縮配信など）のときは受信量に対して漸近する割合にする。 */
+                 const text=await decodeResponse(r,(rec,total)=>{
+                  const f=total?Math.min(1,rec/total):1-Math.exp(-rec/65536);
+                  if(f>best)best=f;
+                  if(rec<=bestRec)return;bestRec=rec;
+                  on(1,`譜面データをダウンロードしています${lbl}（${fmtB(rec)}${total?' / '+fmtB(total):' 受信'}）`,best);
+                 }),type=(r.headers.get('content-type')||'').toLowerCase();
                  if(isSUS(text))return{kind:'sus',t:text,u};
                  if(type.includes('svg')||/^\s*<svg[\s>]/i.test(text)){if(!svgHit)svgHit={kind:'svg',t:text,u};fails.push('SVG（解析用テキストではありません）');throw new Error('SVG fallback')}
                  fails.push('譜面形式不一致');throw new Error('unknown chart format');
@@ -1124,7 +1146,7 @@
             const pref=clamp;
             const vs=()=>({slideOpacity:cfg.sl/100,guideOpacity:cfg.gd/100,mirror:cfg.mirror});
             /* 譜面再生の設定。再生画面（openPlayer）と設定画面の両方がこれを読む（スライド/ガイドの透明度とミラーは「表示の設定」と共通） */
-            const playPrefs=()=>{const pp=loadPrefs().player||{},ab=pp.apb!=null?pp.apb:pp.ap!=null?100-pp.ap:null /* 新：apb＝レーン奥からの%。旧設定 ap（見える範囲%・100=全体）は 100-ap に読み替え */;return{spd:Math.round(pref(pp.spd,6,1,12)*100)/100,rate:Math.round(pref(pp.rate,1,.25,1)*100)/100,ap:Math.round(pref(ab,0,0,100)),sf:pp.sf==null?true:!!pp.sf,rk:pp.rk==='keep'?'keep':'all',sl:vs().slideOpacity,gd:vs().guideOpacity,mirror:vs().mirror,ao:Math.round(pref(pp.aoff,0,-3,3)*100)/100,vol:pref(pp.vol,1,0,1),dv:pp.dv==='virtual_singer'?'virtual_singer':'sekai',vw:pp.vw==='game'?'game':'flat',skin:pp.skin==='02'?'02':'01',se:(pp.se==='02'||pp.se==='off')?pp.se:'01',seVol:pref(pp.seVol,.9,0,1),bgb:pref(pp.bgb,1,.2,1.5),fxp:pp.fxp===1?1:0}};
+            const playPrefs=()=>{const pp=loadPrefs().player||{},ab=pp.apb!=null?pp.apb:pp.ap!=null?100-pp.ap:null /* 新：apb＝レーン奥からの%。旧設定 ap（見える範囲%・100=全体）は 100-ap に読み替え */;return{spd:Math.round(pref(pp.spd,6,1,12)*100)/100,rate:Math.round(pref(pp.rate,1,.25,1)*100)/100,ap:Math.round(pref(ab,0,0,100)),sf:pp.sf==null?true:!!pp.sf,rk:pp.rk==='keep'?'keep':'all',sl:vs().slideOpacity,gd:vs().guideOpacity,mirror:vs().mirror,ao:Math.round(pref(pp.aoff,0,-3,3)*100)/100,vol:pref(pp.vol,1,0,1),dv:(pp.dv==='virtual_singer'||pp.dv==='none')?pp.dv:'sekai',vw:pp.vw==='game'?'game':'flat',skin:pp.skin==='02'?'02':'01',se:(pp.se==='02'||pp.se==='off')?pp.se:'01',seVol:pref(pp.seVol,.9,0,1),bgb:pref(pp.bgb,1,.2,1.5),fxp:pp.fxp===1?1:0}};
             const st=t=>{const e=$('#st');e.textContent=t;e.hidden=!t;clearTimeout(stT);if(t&&!/…$/.test(t))stT=setTimeout(()=>e.hidden=true,6000)};
             const jget=async u=>{try{const r=await fetch(MASTER+u);if(!r.ok)throw 0;kcM('master/'+u,r.clone());return await r.json()}catch(e){const c=await CC.get('master/'+u);if(c)return c.json();throw e}}; /* 通信優先・失敗時はキャッシュ */
             const fd=ms=>{if(!ms)return'-';const d=new Date(ms);return`${d.getFullYear()}/${pad(d.getMonth()+1,2)}/${pad(d.getDate(),2)}`};
@@ -1248,8 +1270,8 @@
               const go=()=>{if(on)toStart(b,lastR)};
               go();requestAnimationFrame(go);[120,350,900].forEach(t=>setTimeout(go,t));
             };
-            function drawChart(){
-              try{const S=parseSUS(sus),R=render(S,cfg.zm,cfg.bpc,0,0,vs());$('#chart').innerHTML=R.svg;lastR=R;dirty=false;toFirst();const o=diffs[cur.id][curD];lastName=cur.title+'_'+curD;songLabel=`${cur.title}-${curD.toUpperCase()} Lv${o.playLevel}`;const sj=cur;songInfo={get jk(){return(IMG.done.get(jacket(sj))||{}).src||jacket(sj)},id:cur.id,fs:cur.fillerSec||0,title:cur.title,diff:curD,level:o.playLevel};st('')}
+            function drawChart(parsed){
+              try{const S=parsed||parseSUS(sus),R=render(S,cfg.zm,cfg.bpc,0,0,vs());$('#chart').innerHTML=R.svg;lastR=R;dirty=false;toFirst();const o=diffs[cur.id][curD];lastName=cur.title+'_'+curD;songLabel=`${cur.title}-${curD.toUpperCase()} Lv${o.playLevel}`;const sj=cur;songInfo={get jk(){return(IMG.done.get(jacket(sj))||{}).src||jacket(sj)},id:cur.id,fs:cur.fillerSec||0,title:cur.title,diff:curD,level:o.playLevel};st('')}
               catch(e){st('解析エラー: '+e.message);console.error(e);if($('#pg'))$('#chart').innerHTML='<div class="msg">譜面を表示できませんでした（'+esc(e.message)+'）</div>'}
             }
             /* ---- オリジナル譜面：SUSを貼り付け/ファイルから描画 ----
@@ -1324,27 +1346,59 @@
                 im.onerror=next;im.src=u};
               next();
             }
-            /* 譜面データ取得の進捗：接続 → 取得 → 解析 → 描画 の4段階で表示する */
-            const STEPS=['接続','取得','解析','描画'],PCT=[8,38,72,92]; /* 各段階に入ったときの到達率（%） */
-            function prog(n,t){
+            /* 譜面データ取得の進捗：接続 → 取得 → 解析 → 描画 の4段階で表示する。
+               段階ごとに均等に割るのではなく、実際にかかる時間の目安で重み付けする
+               （取得＝通信とバイト数が支配的なので最も大きく、解析は軽く、描画は
+               SVG生成とDOM反映で中程度）。表示値は目標値へ毎フレーム滑らかに
+               追従させ、段階が切り替わっても跳ねないようにする。
+               frac を渡さない段階（接続待ち・画像取得など総量不明の待ち）では、
+               その段階の上限手前までゆっくり漸近して止まって見えないようにする。 */
+            const STEPS=['接続','取得','解析','描画'],RANGE=[[0,18],[18,68],[68,82],[82,100]]; /* 各段階の進捗範囲（%） */
+            function prog(n,t,frac){
               let p=$('#pg');
-              if(!p){$('#chart').innerHTML=`<div class="msg"><div id="pg" class="pgs" role="progressbar" aria-label="譜面データの取得状況" aria-valuemin="0" aria-valuemax="100"><div class="pgh"><div class="pgp"><span>0</span><small>%</small></div><div class="pgn"></div></div><div class="pgb"><i></i></div><ol>${STEPS.map(x=>`<li><span></span>${x}</li>`).join('')}</ol><p class="pgt"></p></div></div>`;p=$('#pg');p._v=0}
+              if(!p){
+                $('#chart').innerHTML=`<div class="msg"><div id="pg" class="pgs" role="progressbar" aria-label="譜面データの取得状況" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="pgh"><div class="pgp"><span>0</span><small>%</small></div><div class="pgn"></div></div><div class="pgb"><i></i></div><ol>${STEPS.map(x=>`<li><span></span>${x}</li>`).join('')}</ol><p class="pgt"></p></div></div>`;
+                p=$('#pg');p._v=0;p._t=0;p._cap=0;p._num=-1;p._txt='';
+                p._rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const num=p.querySelector('.pgp span');
+                p._tick=now=>{
+                  p._r=0;if(!p.isConnected)return;
+                  const dt=Math.min(100,now-(p._last||now));p._last=now;
+                  if(p._rm)p._v=p._t; /* アニメーション低減設定では漸近・追従をせず即時反映 */
+                  else{
+                    if(p._cap>p._t)p._t+=(p._cap-p._t)*(1-Math.exp(-dt/850)); /* 待ち時間の漸近 */
+                    p._v+=(p._t-p._v)*(1-Math.exp(-dt/130)); /* 目標へ滑らかに追従 */
+                    if(p._t-p._v<0.05)p._v=p._t;
+                  }
+                  p.style.setProperty('--v',p._v.toFixed(2)+'%');
+                  const v=Math.floor(p._v);
+                  if(v!==p._num){p._num=v;num.textContent=v;p.setAttribute('aria-valuenow',v)}
+                  if(p._v<p._t-0.01||(!p._rm&&p._cap>p._t+0.05))p._r=requestAnimationFrame(p._tick);
+                };
+              }
               p.querySelectorAll('li').forEach((l,i)=>l.className=i<n?'ok':i===n?'on':'');
-              const from=p._v,to=Math.max(from,PCT[n]),num=p.querySelector('.pgp span'),t0=performance.now();
-              p._v=to;p.style.setProperty('--v',to+'%');cancelAnimationFrame(p._r);
-              const tick=now=>{const k=Math.min(1,(now-t0)/700);num.textContent=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));if(k<1)p._r=requestAnimationFrame(tick)};p._r=requestAnimationFrame(tick);
-              p.querySelector('.pgn').textContent=`${n+1} / ${STEPS.length}　${STEPS[n]}`;p.querySelector('.pgt').textContent=t;
-              p.setAttribute('aria-valuenow',to);p.setAttribute('aria-valuetext',`${n+1}/${STEPS.length} ${STEPS[n]}：${t}`);
+              const[a,b]=RANGE[n];
+              if(frac==null){p._t=Math.max(p._t,a);p._cap=Math.max(p._cap,p._t,p._t<b?b-1.5:Math.min(97,p._t+3))} /* 再試行で前の段階に戻っても少しだけ進み続ける */
+              else{p._t=Math.max(p._t,a+(b-a)*Math.min(1,Math.max(0,frac)));p._cap=p._t} /* 実測値がある段階では漸近させず実測に合わせる */
+              const head=`${n+1} / ${STEPS.length}　${STEPS[n]}`;
+              if(p._txt!==head+'\n'+t){p._txt=head+'\n'+t;p.querySelector('.pgn').textContent=head;p.querySelector('.pgt').textContent=t;p.setAttribute('aria-valuetext',`${n+1}/${STEPS.length} ${STEPS[n]}：${t}`)}
+              if(!p._r){p._last=performance.now();p._r=requestAnimationFrame(p._tick)}
             }
             const paint=()=>new Promise(r=>{requestAnimationFrame(()=>setTimeout(r));setTimeout(r,80)}); /* 段階表示を描画してから重い処理へ進む */
             async function loadChart(){
               const my=++rid;cancel();sus='';lastR=null;$('#chart').replaceChildren();
-              const pr=(n,t)=>{if(my===rid)prog(n,t)};pr(0,'譜面データの配信元に接続しています');
-              const{hit}=(await cachedSUS(cur.id,curD))||await fetchSUS(susGroups(cur.id,curD),pr);if(my!==rid)return;
+              const pr=(n,t,f)=>{if(my===rid)prog(n,t,f)};pr(0,'譜面データの配信元に接続しています');
+              const cached=await cachedSUS(cur.id,curD);if(my!==rid)return;
+              const{hit}=cached||await fetchSUS(susGroups(cur.id,curD),pr);if(my!==rid)return;
               if(hit&&hit.kind==='sus'){
-                sus=hit.t;pr(2,'譜面を解析しています');await paint();if(my!==rid)return;
-                pr(3,'譜面を描画しています');await paint();if(my!==rid)return;
-                drawChart();return}
+                sus=hit.t;
+                if(cached)pr(1,'保存済みの譜面データを読み込んでいます',1);
+                /* 解析・描画は同期処理でその間は画面が更新されないため、先に目標値を
+                   進めておき、paint の間に表示が滑らかに追いつくようにする */
+                pr(2,'譜面を解析しています',0.85);await paint();if(my!==rid)return;
+                let S;try{S=parseSUS(sus)}catch(e){st('解析エラー: '+e.message);console.error(e);$('#chart').innerHTML='<div class="msg">譜面を表示できませんでした（'+esc(e.message)+'）</div>';return}
+                pr(3,'譜面を描画しています',0.75);await paint();if(my!==rid)return;
+                drawChart(S);return}
               pr(1,'解析用データが見つからないため、生成済みの譜面画像を取得しています');
               showSVG([hit&&hit.u,...svgURLs(cur.id,curD)],my);
             }
@@ -4819,7 +4873,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              /* ---- 状態 ---- */
              const pf=D.pf;let spd=pf.spd,rate=pf.rate,sl=pf.sl,gd=pf.gd,mir=pf.mirror,pps=JY/TT(spd),ap=pf.ap,tp=0,rk=pf.rk,skin=pf.skin,seSet=pf.se,seVol=pf.seVol,bgB=pf.bgb,fxq=pf.fxp,cur=-LEAD,playing=false,last=0,need=true,raf=0,drag=false;const inv=()=>{need=true;if(!raf&&!document.hidden)raf=requestAnimationFrame(loop)};
              const KEY='sekaiChartViewer.settings.v1';
-             const FS=D.fs||0;let ao=pf.ao,vl=pf.vol,VL=[],vi=0,ctx,gn,src=null,ab=null,B=0,T0=0,AR=1,gen=0,rtm;
+             const FS=D.fs||0;let ao=pf.ao,vl=pf.vol,VL=[],vi=pf.dv==='none'?-1:0,ctx,gn,src=null,ab=null,B=0,T0=0,AR=1,gen=0,rtm,lac=null; /* vi=-1 はボーカル「なし」 */
              const save=()=>{try{const v=JSON.parse(localStorage.getItem(KEY))||{},p={...(v.player||{}),spd,rate,sl,gd,mirror:mir,apb:ap,sf,rk,aoff:ao,vol:vl,vw:view,skin,se:seSet,seVol,bgb:bgB,fxp:fxq};delete p.vt;delete p.ap;v.player=p;localStorage.setItem(KEY,JSON.stringify(v))}catch(e){}try{if(parent&&parent.__setShared)parent.__setShared({slideOpacity:sl,guideOpacity:gd,mirror:mir})}catch(e){}}; /* 透明度・ミラーはアプリ全体の表示設定にも反映 */
              /* ---- 音源：ボーカル取得／速度に合わせた音声変換(WSOLA・音程維持)／再生。譜面時刻は音声クロックに同期 ---- */
              const MD='https://sekai-world.github.io/sekai-master-db-diff/',SC=new Map();
@@ -4856,10 +4910,14 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               Y.forEach((y,c)=>out.copyToChannel(y.subarray(0,L),c));return out;
              }
              const load=async()=>{
-              const g=++gen,v=VL[vi],st=m=>{if(g===gen)$('astat').textContent=m};aStop();ab=null;if(!v){if(window.__ldA)__ldA();return}
+              const g=++gen,v=vi>=0?VL[vi]:null,st=m=>{if(g===gen)$('astat').textContent=m};aStop();ab=null;
+              if(lac){lac.abort();lac=null} /* 前のボーカルの取得中ダウンロードは中止する */
+              if(!v){st('');if(window.__ldA)__ldA();return} /* 「なし」: ボーカル音源を取得しない（無音再生） */
               try{
                let o=SC.get(v.a);
-               if(!o){st('音源を読み込み中…');let r=null;try{r=await parent.__cget('audio/'+v.a)}catch(e){}r=r||await fetch(`https://storage.sekai.best/sekai-jp-assets/music/long/${v.a}/${v.a}.mp3`,{credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw new Error('HTTP '+r.status);o=await getCtx().decodeAudioData(await r.arrayBuffer());SC.set(v.a,o);if(SC.size>2)SC.delete(SC.keys().next().value)}
+               if(!o){st('音源を読み込み中…');let r=null;try{r=await parent.__cget('audio/'+v.a)}catch(e){}if(g!==gen)return;
+                if(!r){const ac=window.AbortController?new AbortController():null;lac=ac;try{r=await fetch(`https://storage.sekai.best/sekai-jp-assets/music/long/${v.a}/${v.a}.mp3`,{credentials:'omit',referrerPolicy:'no-referrer',signal:ac?ac.signal:undefined})}finally{if(lac===ac)lac=null}}
+                if(!r.ok)throw new Error('HTTP '+r.status);o=await getCtx().decodeAudioData(await r.arrayBuffer());if(g!==gen)return;SC.set(v.a,o);if(SC.size>2)SC.delete(SC.keys().next().value)}
                if(g!==gen)return;
                const rt=rate;let b=o;
                if(rt<1)b=await stretch(o,rt,async p=>{if(g!==gen)throw 0;st(`速度 ${rt.toFixed(2)}× 用に音声を変換中… ${Math.round(p*100)}%`);await yd()});
@@ -4867,8 +4925,8 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
                ab={buf:b,r:rt};st('');aStart();if(window.__ldA)__ldA();
               }catch(e){if(window.__ldA)__ldA();st('音源を取得できません（'+(e&&e.message||'通信/CORS')+'）')}
              };
-             /* 設定のデフォルトボーカルで初期選択（その種別がなければもう一方、どちらもなければ先頭） */
-             const defVocal=()=>{for(const t of pf.dv==='virtual_singer'?['virtual_singer','sekai']:['sekai','virtual_singer']){const i=VL.findIndex(v=>v.t===t);if(i>=0)return i}return 0};
+             /* 設定のデフォルトボーカルで初期選択（「なし」は -1。その種別がなければもう一方、どちらもなければ先頭） */
+             const defVocal=()=>{if(pf.dv==='none')return -1;for(const t of pf.dv==='virtual_singer'?['virtual_singer','sekai']:['sekai','virtual_singer']){const i=VL.findIndex(v=>v.t===t);if(i>=0)return i}return 0};
              const initA=async()=>{
               const sel=$('vocal');if(D.mid==null){if(window.__ldA)__ldA();sel.options[0].text='（曲未選択のため音源なし）';return}
               try{
@@ -4876,8 +4934,10 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
                const G=new Map(gc.map(c=>[c.id,(c.firstName||'')+(c.givenName||'')])),O=new Map(oc.map(c=>[c.id,c.name]));
                VL=mv.filter(v=>v.musicId===D.mid).sort((a,b)=>a.seq-b.seq).map(v=>({a:v.assetbundleName,t:v.musicVocalType,l:(v.caption||v.musicVocalType)+(v.characters&&v.characters.length?'：'+v.characters.slice().sort((a,b)=>a.seq-b.seq).map(c=>(c.characterType==='game_character'?G:O).get(c.characterId)||'?').join('、'):'')}));
                if(!VL.length)throw new Error('この曲のボーカル情報がありません');
-               sel.length=0;VL.forEach((v,i)=>sel.add(new Option(v.l,i)));vi=defVocal();sel.value=vi;sel.disabled=false;load();
-              }catch(e){if(window.__ldA)__ldA();sel.options[0].text='取得失敗';$('astat').textContent='ボーカル情報を取得できません（'+(e&&e.message||'通信/CORS')+'）'}
+               sel.length=0;sel.add(new Option('なし（音源を取得しない）',-1));VL.forEach((v,i)=>sel.add(new Option(v.l,i)));vi=defVocal();sel.value=vi;sel.disabled=false;load();
+              }catch(e){if(window.__ldA)__ldA();
+               if(pf.dv==='none'){sel.length=0;sel.add(new Option('なし（音源を取得しない）',-1));vi=-1;sel.value=-1;sel.disabled=false;$('astat').textContent=''} /* 「なし」なら一覧が取れなくても無音で開ける */
+               else{sel.options[0].text='取得失敗';$('astat').textContent='ボーカル情報を取得できません（'+(e&&e.message||'通信/CORS')+'）'}}
              };
              const fmt=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(1)};
              /* ---- 1フレームの描画：現在時刻 t から全要素の位置を計算（状態を持たないのでシーク・巻き戻しも同じ処理） ---- */
@@ -5686,6 +5746,70 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
                 $('#unit').disabled=!t.length;if(!t.length&&q.unit!=='all'){q.unit='all';$('#unit').value='all'}st('');drawList();route();drawHome();kcAuto();if(window.__ldDone)__ldDone();
               }catch(e){if(window.__ldFail)__ldFail();st('楽曲データを取得できません。通信状況を確認して再読み込みしてください')}
             })();
+    </script>
+    <!-- ===== アプリの更新検知 =====
+         開いたときに、表示中の index.html（document.lastModified = 配信時の
+         Last-Modified）より新しい index.html が配信されていないかを HEAD で
+         確認する。キャッシュされた古い版を開いていて、サーバーに新しい版が
+         あれば通知バーを出し、「更新する」でキャッシュを回避して読み直す。
+         バージョン番号の手動更新は不要（index.html の更新を検知する）。 -->
+    <style>
+      #updBar{position:fixed;top:60px;left:50%;transform:translateX(-50%);z-index:60;display:flex;align-items:center;flex-wrap:wrap;gap:8px 10px;width:max-content;max-width:calc(100vw - 24px);padding:10px 12px;background:#27324af2;color:#fff;border-radius:12px;box-shadow:0 8px 24px #1a2f5a44}
+      #updBar[hidden]{display:none}
+      #updBar span{font-weight:700}
+    </style>
+    <div id="updBar" role="alert" hidden>
+      <span>新しい版が公開されています</span>
+      <button id="updGo" type="button">更新する</button>
+      <button id="updLater" type="button" class="g">あとで</button>
+    </div>
+    <script>
+      (function(){
+        'use strict';
+        if(!/^https?:$/.test(location.protocol))return; /* file:// では確認しない */
+        var bar=document.getElementById('updBar');
+        if(!bar||!window.fetch||!window.URL)return;
+        var go=document.getElementById('updGo'),later=document.getElementById('updLater'),checked=false;
+        later.addEventListener('click',function(){bar.hidden=true}); /* 次に開いたときにまた知らせる */
+        go.addEventListener('click',function(){
+          go.disabled=true;go.textContent='更新中…';
+          var u=new URL(location.href);
+          u.searchParams.set('v',Date.now().toString(36)); /* キャッシュを回避して最新版を読み直す（#以降の画面は保持） */
+          location.replace(u.toString());
+        });
+        async function freshLastModified(){
+          var u=new URL(location.pathname,location.origin);
+          u.searchParams.set('__upd',Date.now().toString(36)); /* CDN・ブラウザのキャッシュを回避 */
+          var ac=window.AbortController?new AbortController():null;
+          var tm=ac?setTimeout(function(){ac.abort()},8000):0;
+          try{
+            var opt={cache:'no-store',credentials:'same-origin'};
+            if(ac)opt.signal=ac.signal;
+            var r=await fetch(u.toString(),Object.assign({method:'HEAD'},opt));
+            if(r.status===405||r.status===501){ /* HEAD 非対応の配信元では GET のヘッダだけ見る */
+              r=await fetch(u.toString(),opt);
+              if(r.body&&r.body.cancel)r.body.cancel().catch(function(){});
+            }
+            if(!r.ok)return 0;
+            return Date.parse(r.headers.get('last-modified')||'')||0;
+          }finally{clearTimeout(tm)}
+        }
+        async function check(){
+          if(checked)return;checked=true;
+          try{
+            var loaded=Date.parse(document.lastModified)||0;
+            if(!loaded)return;
+            var fresh=await freshLastModified();
+            /* 配信のたびに Last-Modified が現在時刻になる環境での誤検知を避けるため、
+               10秒以上新しい場合だけ「新しい版」とみなす */
+            if(fresh>loaded+10000)bar.hidden=false;
+          }catch(e){/* オフライン等では何もしない */}
+        }
+        function schedule(ms){setTimeout(check,ms)}
+        if(document.readyState==='complete')schedule(1200);
+        else addEventListener('load',function(){schedule(1200)});
+        addEventListener('pageshow',function(e){if(e.persisted){checked=false;schedule(300)}}); /* 戻る／復帰で開き直したときも確認 */
+      })();
     </script>
   </body>
 </html>
