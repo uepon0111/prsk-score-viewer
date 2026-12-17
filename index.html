@@ -317,7 +317,7 @@
             </div>
             <div id="mk-search-ctl" hidden="">
               <div class="mk-row">
-                <input id="mk-qid" type="search" placeholder="譜面IDで検索" aria-label="譜面IDで検索">
+                <input id="mk-qid" type="search" placeholder="譜面IDで検索（例: oj8dhpe9k5-dgaek5ubfavvkpk93）" aria-label="譜面IDで検索">
                 <button type="button" id="mk-id-go">ID検索</button>
               </div>
               <div class="mk-row">
@@ -1783,6 +1783,19 @@
             function mkRememberRoute(id){
               try{localStorage.setItem(MK_ROUTE_KEY,JSON.stringify({id,at:Date.now()}))}catch(e){}
             }
+            /* APIが「譜面が存在しない」と明示した応答かどうか。ID検索で
+               存在しないIDを指定すると、HTTP 404（プロキシ経由では200の
+               こともある）で errorCode 付きJSONが返る。これを検出したら
+               他の経路を試しても結果は変わらないので即座に打ち切る。
+               プロキシ自身の汎用404（HTML等）はここでは対象にしない。 */
+            function mkIsNotFoundData(data){
+              return!!(data&&typeof data==='object'&&
+                (data.errorCode==='custom_music_score_not_found'||
+                 (Number(data.httpStatus)===404&&typeof data.errorCode==='string'&&!!data.errorCode)));
+            }
+            function mkNotFoundError(){
+              const e=new Error('custom score not found');e.mkNotFound=true;return e;
+            }
             /* 一覧・検索の応答検証：期待する形のJSONでなければ次の経路へ回す
                （プロキシが200でHTMLエラーページを返す場合など）。 */
             function mkValidateMeta(text){
@@ -1796,6 +1809,7 @@
                 if(a<0||b<=a)throw e;
                 data=parse(t.slice(a,b+1));
               }
+              if(mkIsNotFoundData(data))throw mkNotFoundError();
               const ok=data&&typeof data==='object'&&
                 (Array.isArray(data.userCustomMusicScorePublishedList)||
                  (data.userCustomMusicScoreInfoJson&&typeof data.userCustomMusicScoreInfoJson==='object'));
@@ -1840,7 +1854,17 @@
                     if(r.status===404){
                       notFound=true;
                       /* 直接接続で404ならCORSは通っていて本当に無いので打ち切る */
-                      if(route.id==='direct'){const e=new Error('not found');e.mkNotFound=true;throw e}
+                      if(route.id==='direct')throw mkNotFoundError();
+                      /* プロキシ経由でも、本文がAPIの「存在しない」JSONなら
+                         他の経路を試す意味がないので打ち切る。汎用404の
+                         HTML等なら従来どおり次の経路へ回す。 */
+                      try{
+                        const rawErr=await r.text();
+                        const errBody=(route.unwrap?route.unwrap(rawErr):rawErr).trim();
+                        let errData=null;
+                        try{errData=JSON.parse(errBody)}catch(_){}
+                        if(mkIsNotFoundData(errData))throw mkNotFoundError();
+                      }catch(e){if(e&&e.mkNotFound)throw e}
                     }
                     throw new Error('HTTP '+r.status+' via '+route.id);
                   }
@@ -1882,7 +1906,17 @@
             }
             function mkNormalize(data){
               let list=[];
-              if(data&&typeof data==='object'&&data.userCustomMusicScoreInfoJson&&!Array.isArray(data.userCustomMusicScorePublishedList))
+              /* ID検索の応答は一覧と形が違い、外側の
+                 userCustomMusicScoreInfoJson 自体が項目（ID・作者・難易度等）
+                 で、その内側に同名キーで {musicId,title,path} が入る。
+                 その場合は外側を1件の項目として扱う。 */
+              const outer=data&&typeof data==='object'&&
+                data.userCustomMusicScoreInfoJson&&
+                typeof data.userCustomMusicScoreInfoJson==='object'
+                ?data.userCustomMusicScoreInfoJson:null;
+              if(outer&&outer.userCustomMusicScoreId&&!Array.isArray(data.userCustomMusicScorePublishedList))
+                list=[outer];
+              else if(outer&&!Array.isArray(data.userCustomMusicScorePublishedList))
                 list=[data];
               else if(data&&Array.isArray(data.userCustomMusicScorePublishedList))
                 list=data.userCustomMusicScorePublishedList;
@@ -1891,15 +1925,15 @@
                 const musicId=Number(info.musicId!=null?info.musicId:item.musicId)||0;
                 return{
                   id:String(item.userCustomMusicScoreId||info.userCustomMusicScoreId||''),
-                  title:String(info.title||'カスタム譜面'),
-                  author:String(item.userName||''),
-                  musicId,diff:mkDiff(item.musicDifficultyType),
-                  level:Number(item.playLevel)||0,
+                  title:String(info.title||item.title||'カスタム譜面'),
+                  author:String(item.userName||info.userName||''),
+                  musicId,diff:mkDiff(item.musicDifficultyType||info.musicDifficultyType),
+                  level:Number(item.playLevel!=null?item.playLevel:info.playLevel)||0,
                   review:Number(item.reviewCount)||0,play:Number(item.playCount)||0,
                   desc:String(item.description||''),
                   tagIds:Array.isArray(item.customMusicScoreTags)?item.customMusicScoreTags:[],
                   publishedAt:Number(item.publishedAt)||0,
-                  path:String(info.userCustomMusicScorePath||''),
+                  path:String(info.userCustomMusicScorePath||item.userCustomMusicScorePath||''),
                   sort:Number(item.customMusicScoreSearchSortValue)
                 };
               }).filter(it=>/^[0-9a-f]{64}\/[0-9a-f]{64}$/.test(it.path))
@@ -1928,8 +1962,8 @@
               }catch(e){
                 if(my!==mk.req||(e&&e.name==='AbortError'))return;
                 mk.items=[];mk.loadedKey='';
-                mkStatus(e&&e.mkNotFound
-                  ?'譜面が見つかりませんでした。譜面IDを確認してください。'
+                mkStatus(e&&e.mkNotFound&&mk.searchId
+                  ?'指定されたIDの譜面が見つかりませんでした。IDを確認してください。'
                   :'譜面一覧を取得できませんでした。直接接続と代替の接続方法（公開プロキシ）をすべて試しましたが、Uni PJSK ViewerのAPIに接続できませんでした。時間をおいて再読み込みしてください。');
                 console.error(e);
               }
@@ -1957,7 +1991,8 @@
                   <small><span class="dc" style="background:${DCOL[it.diff]}">${DN[it.diff]} Lv${it.level}</span>
                   評価 ${it.review.toLocaleString()} ／ プレイ ${it.play.toLocaleString()}${it.publishedAt?' ／ '+fd(it.publishedAt):''}</small>
                   ${tags.length?`<small>${esc(tags.join('・'))}</small>`:''}
-                  ${it.desc?`<small class="mk-desc">${esc(it.desc)}</small>`:''}</span></button>`;
+                  ${it.desc?`<small class="mk-desc">${esc(it.desc)}</small>`:''}
+                  ${it.id?`<small>譜面ID: ${esc(it.id)}</small>`:''}</span></button>`;
               }).join('');
               hydrate($('#mk-results'),1);
             }
