@@ -92,7 +92,7 @@
       .pgp{font-size:36px;font-weight:800;line-height:1;letter-spacing:-.02em;font-variant-numeric:tabular-nums;color:#fff}.pgp small{margin-left:2px;font-size:15px;color:#8ef0e2}
       .pgn{padding:2px 10px;border-radius:999px;background:#2fbfae26;color:#8ef0e2;font-size:12px;font-weight:700;white-space:nowrap}
       .pgb{position:relative;height:8px;border-radius:99px;background:#24344f;overflow:hidden}
-      .pgb i{position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:inherit;overflow:hidden;background:linear-gradient(90deg,#2fbfae,#5eead4 50%,#8ab4ff);transition:width .7s cubic-bezier(.22,1,.36,1)}
+      .pgb i{position:absolute;inset:0 auto 0 0;width:var(--v);border-radius:inherit;overflow:hidden;background:linear-gradient(90deg,#2fbfae,#5eead4 50%,#8ab4ff)} /* 幅は prog() が毎フレーム滑らかに更新する（CSS transition は使わない） */
       .pgb i::after{content:"";position:absolute;inset:0;background:linear-gradient(100deg,transparent 30%,#ffffff70 50%,transparent 70%);transform:translateX(-100%);animation:pgsh 1.6s ease-in-out infinite}
       .pgs ol{display:grid;grid-template-columns:repeat(4,1fr);margin:18px 0 0;padding:0;list-style:none}
       .pgs li{position:relative;display:flex;flex-direction:column;align-items:center;gap:6px;font-size:11px;color:#6f84a6;transition:color .3s}
@@ -1014,15 +1014,28 @@
              ];
              window.__NSP_IMG=0;return`<div class="lg">${P.map(p=>`<div class="lgp">${p.map(([n,s])=>`<div class="lgc"><span class="lgv">${s}</span><span class="lgn">${wb(n)}</span></div>`).join('')}</div>`).join('')}</div>`;
             };const LEG=__LEG_BUILD();
-            async function decodeResponse(response){
-             let buf=await response.arrayBuffer();
+            const fmtB=b=>b<1024?b+' B':b<1048576?(b/1024).toFixed(1)+' KB':(b/1048576).toFixed(2)+' MB';
+            /* 応答を少しずつ読み、受信バイト数を onBytes(受信済み, 総量) で知らせる。
+               圧縮配信（Content-Encoding あり）では Content-Length は圧縮後の
+               サイズで、reader は展開後のバイト列を返すため総量としては使えない。
+               その場合は総量 0（不明）として知らせる。 */
+            async function decodeResponse(response,onBytes){
+             let buf;
+             if(response.body&&response.body.getReader){
+              const total=+response.headers.get('content-length')||0;
+              const known=total&&!response.headers.get('content-encoding')?total:0;
+              const rd=response.body.getReader(),chunks=[];let rec=0;
+              for(;;){const{done,value}=await rd.read();if(done)break;chunks.push(value);rec+=value.byteLength;if(onBytes)onBytes(rec,known)}
+              const all=new Uint8Array(rec);let off=0;for(const c of chunks){all.set(c,off);off+=c.byteLength}
+              buf=all.buffer;
+             }else buf=await response.arrayBuffer();
              if(buf.byteLength>2&&new Uint8Array(buf)[0]===0x1f&&new Uint8Array(buf)[1]===0x8b&&'DecompressionStream'in window){
               const stream=new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'));buf=await new Response(stream).arrayBuffer();
              }
              return new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/,'');
             }
             async function fetchSUS(groups,on=()=>{}){
-             const fails=[],controllers=[];let svgHit=null;cancel=()=>controllers.forEach(c=>c.abort());
+             const fails=[],controllers=[];let svgHit=null,best=0,bestRec=0;cancel=()=>controllers.forEach(c=>c.abort());
              for(const[gi,urls]of groups.entries()){
               const lbl=gi?`（配信元 ${gi+1}/${groups.length}）`:'';
               on(0,gi?`別の配信元で再試行しています${lbl}`:'譜面データの配信元に接続しています');
@@ -1033,7 +1046,15 @@
                 try{
                  let r;try{r=await fetch(u,{signal:c.signal,credentials:'omit',referrerPolicy:'no-referrer'})}catch(e){fails.push(e.name==='AbortError'?'timeout':'通信/CORS');throw e}
                  if(!r.ok){fails.push('HTTP '+r.status);throw new Error('HTTP '+r.status)}
-                 on(1,'譜面データをダウンロードしています'+lbl);const text=await decodeResponse(r),type=(r.headers.get('content-type')||'').toLowerCase();
+                 on(1,'譜面データをダウンロードしています'+lbl,0);
+                 /* 受信バイト数で進捗を刻む。複数候補が競合しても進捗・表示バイト数が後戻りしないよう最大値だけを伝える。
+                    総量不明（圧縮配信など）のときは受信量に対して漸近する割合にする。 */
+                 const text=await decodeResponse(r,(rec,total)=>{
+                  const f=total?Math.min(1,rec/total):1-Math.exp(-rec/65536);
+                  if(f>best)best=f;
+                  if(rec<=bestRec)return;bestRec=rec;
+                  on(1,`譜面データをダウンロードしています${lbl}（${fmtB(rec)}${total?' / '+fmtB(total):' 受信'}）`,best);
+                 }),type=(r.headers.get('content-type')||'').toLowerCase();
                  if(isSUS(text))return{kind:'sus',t:text,u};
                  if(type.includes('svg')||/^\s*<svg[\s>]/i.test(text)){if(!svgHit)svgHit={kind:'svg',t:text,u};fails.push('SVG（解析用テキストではありません）');throw new Error('SVG fallback')}
                  fails.push('譜面形式不一致');throw new Error('unknown chart format');
@@ -1248,8 +1269,8 @@
               const go=()=>{if(on)toStart(b,lastR)};
               go();requestAnimationFrame(go);[120,350,900].forEach(t=>setTimeout(go,t));
             };
-            function drawChart(){
-              try{const S=parseSUS(sus),R=render(S,cfg.zm,cfg.bpc,0,0,vs());$('#chart').innerHTML=R.svg;lastR=R;dirty=false;toFirst();const o=diffs[cur.id][curD];lastName=cur.title+'_'+curD;songLabel=`${cur.title}-${curD.toUpperCase()} Lv${o.playLevel}`;const sj=cur;songInfo={get jk(){return(IMG.done.get(jacket(sj))||{}).src||jacket(sj)},id:cur.id,fs:cur.fillerSec||0,title:cur.title,diff:curD,level:o.playLevel};st('')}
+            function drawChart(parsed){
+              try{const S=parsed||parseSUS(sus),R=render(S,cfg.zm,cfg.bpc,0,0,vs());$('#chart').innerHTML=R.svg;lastR=R;dirty=false;toFirst();const o=diffs[cur.id][curD];lastName=cur.title+'_'+curD;songLabel=`${cur.title}-${curD.toUpperCase()} Lv${o.playLevel}`;const sj=cur;songInfo={get jk(){return(IMG.done.get(jacket(sj))||{}).src||jacket(sj)},id:cur.id,fs:cur.fillerSec||0,title:cur.title,diff:curD,level:o.playLevel};st('')}
               catch(e){st('解析エラー: '+e.message);console.error(e);if($('#pg'))$('#chart').innerHTML='<div class="msg">譜面を表示できませんでした（'+esc(e.message)+'）</div>'}
             }
             /* ---- オリジナル譜面：SUSを貼り付け/ファイルから描画 ----
@@ -1324,27 +1345,59 @@
                 im.onerror=next;im.src=u};
               next();
             }
-            /* 譜面データ取得の進捗：接続 → 取得 → 解析 → 描画 の4段階で表示する */
-            const STEPS=['接続','取得','解析','描画'],PCT=[8,38,72,92]; /* 各段階に入ったときの到達率（%） */
-            function prog(n,t){
+            /* 譜面データ取得の進捗：接続 → 取得 → 解析 → 描画 の4段階で表示する。
+               段階ごとに均等に割るのではなく、実際にかかる時間の目安で重み付けする
+               （取得＝通信とバイト数が支配的なので最も大きく、解析は軽く、描画は
+               SVG生成とDOM反映で中程度）。表示値は目標値へ毎フレーム滑らかに
+               追従させ、段階が切り替わっても跳ねないようにする。
+               frac を渡さない段階（接続待ち・画像取得など総量不明の待ち）では、
+               その段階の上限手前までゆっくり漸近して止まって見えないようにする。 */
+            const STEPS=['接続','取得','解析','描画'],RANGE=[[0,18],[18,68],[68,82],[82,100]]; /* 各段階の進捗範囲（%） */
+            function prog(n,t,frac){
               let p=$('#pg');
-              if(!p){$('#chart').innerHTML=`<div class="msg"><div id="pg" class="pgs" role="progressbar" aria-label="譜面データの取得状況" aria-valuemin="0" aria-valuemax="100"><div class="pgh"><div class="pgp"><span>0</span><small>%</small></div><div class="pgn"></div></div><div class="pgb"><i></i></div><ol>${STEPS.map(x=>`<li><span></span>${x}</li>`).join('')}</ol><p class="pgt"></p></div></div>`;p=$('#pg');p._v=0}
+              if(!p){
+                $('#chart').innerHTML=`<div class="msg"><div id="pg" class="pgs" role="progressbar" aria-label="譜面データの取得状況" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="pgh"><div class="pgp"><span>0</span><small>%</small></div><div class="pgn"></div></div><div class="pgb"><i></i></div><ol>${STEPS.map(x=>`<li><span></span>${x}</li>`).join('')}</ol><p class="pgt"></p></div></div>`;
+                p=$('#pg');p._v=0;p._t=0;p._cap=0;p._num=-1;p._txt='';
+                p._rm=matchMedia('(prefers-reduced-motion: reduce)').matches;
+                const num=p.querySelector('.pgp span');
+                p._tick=now=>{
+                  p._r=0;if(!p.isConnected)return;
+                  const dt=Math.min(100,now-(p._last||now));p._last=now;
+                  if(p._rm)p._v=p._t; /* アニメーション低減設定では漸近・追従をせず即時反映 */
+                  else{
+                    if(p._cap>p._t)p._t+=(p._cap-p._t)*(1-Math.exp(-dt/850)); /* 待ち時間の漸近 */
+                    p._v+=(p._t-p._v)*(1-Math.exp(-dt/130)); /* 目標へ滑らかに追従 */
+                    if(p._t-p._v<0.05)p._v=p._t;
+                  }
+                  p.style.setProperty('--v',p._v.toFixed(2)+'%');
+                  const v=Math.floor(p._v);
+                  if(v!==p._num){p._num=v;num.textContent=v;p.setAttribute('aria-valuenow',v)}
+                  if(p._v<p._t-0.01||(!p._rm&&p._cap>p._t+0.05))p._r=requestAnimationFrame(p._tick);
+                };
+              }
               p.querySelectorAll('li').forEach((l,i)=>l.className=i<n?'ok':i===n?'on':'');
-              const from=p._v,to=Math.max(from,PCT[n]),num=p.querySelector('.pgp span'),t0=performance.now();
-              p._v=to;p.style.setProperty('--v',to+'%');cancelAnimationFrame(p._r);
-              const tick=now=>{const k=Math.min(1,(now-t0)/700);num.textContent=Math.round(from+(to-from)*(1-Math.pow(1-k,3)));if(k<1)p._r=requestAnimationFrame(tick)};p._r=requestAnimationFrame(tick);
-              p.querySelector('.pgn').textContent=`${n+1} / ${STEPS.length}　${STEPS[n]}`;p.querySelector('.pgt').textContent=t;
-              p.setAttribute('aria-valuenow',to);p.setAttribute('aria-valuetext',`${n+1}/${STEPS.length} ${STEPS[n]}：${t}`);
+              const[a,b]=RANGE[n];
+              if(frac==null){p._t=Math.max(p._t,a);p._cap=Math.max(p._cap,p._t,p._t<b?b-1.5:Math.min(97,p._t+3))} /* 再試行で前の段階に戻っても少しだけ進み続ける */
+              else{p._t=Math.max(p._t,a+(b-a)*Math.min(1,Math.max(0,frac)));p._cap=p._t} /* 実測値がある段階では漸近させず実測に合わせる */
+              const head=`${n+1} / ${STEPS.length}　${STEPS[n]}`;
+              if(p._txt!==head+'\n'+t){p._txt=head+'\n'+t;p.querySelector('.pgn').textContent=head;p.querySelector('.pgt').textContent=t;p.setAttribute('aria-valuetext',`${n+1}/${STEPS.length} ${STEPS[n]}：${t}`)}
+              if(!p._r){p._last=performance.now();p._r=requestAnimationFrame(p._tick)}
             }
             const paint=()=>new Promise(r=>{requestAnimationFrame(()=>setTimeout(r));setTimeout(r,80)}); /* 段階表示を描画してから重い処理へ進む */
             async function loadChart(){
               const my=++rid;cancel();sus='';lastR=null;$('#chart').replaceChildren();
-              const pr=(n,t)=>{if(my===rid)prog(n,t)};pr(0,'譜面データの配信元に接続しています');
-              const{hit}=(await cachedSUS(cur.id,curD))||await fetchSUS(susGroups(cur.id,curD),pr);if(my!==rid)return;
+              const pr=(n,t,f)=>{if(my===rid)prog(n,t,f)};pr(0,'譜面データの配信元に接続しています');
+              const cached=await cachedSUS(cur.id,curD);if(my!==rid)return;
+              const{hit}=cached||await fetchSUS(susGroups(cur.id,curD),pr);if(my!==rid)return;
               if(hit&&hit.kind==='sus'){
-                sus=hit.t;pr(2,'譜面を解析しています');await paint();if(my!==rid)return;
-                pr(3,'譜面を描画しています');await paint();if(my!==rid)return;
-                drawChart();return}
+                sus=hit.t;
+                if(cached)pr(1,'保存済みの譜面データを読み込んでいます',1);
+                /* 解析・描画は同期処理でその間は画面が更新されないため、先に目標値を
+                   進めておき、paint の間に表示が滑らかに追いつくようにする */
+                pr(2,'譜面を解析しています',0.85);await paint();if(my!==rid)return;
+                let S;try{S=parseSUS(sus)}catch(e){st('解析エラー: '+e.message);console.error(e);$('#chart').innerHTML='<div class="msg">譜面を表示できませんでした（'+esc(e.message)+'）</div>';return}
+                pr(3,'譜面を描画しています',0.75);await paint();if(my!==rid)return;
+                drawChart(S);return}
               pr(1,'解析用データが見つからないため、生成済みの譜面画像を取得しています');
               showSVG([hit&&hit.u,...svgURLs(cur.id,curD)],my);
             }
