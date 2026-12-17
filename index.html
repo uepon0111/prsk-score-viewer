@@ -299,7 +299,7 @@
         <div id="mk-list">
           <div class="card">
             <h2>譜面メーカー</h2>
-            <p class="mut">公開されているカスタム譜面（谱面Maker）を検索して、通常の譜面と同じ平面表示・譜面再生・拡大表示で見られます。譜面データは Uni PJSK Viewer のAPI（api.unipjsk.com）から取得し、ブラウザ内で変換します。</p>
+            <p class="mut">公開されているカスタム譜面（谱面Maker）を検索して、通常の譜面と同じ平面表示・譜面再生・拡大表示で見られます。譜面データは Uni PJSK Viewer のAPI（api.unipjsk.com）から取得し、ブラウザ内で変換します。APIへ直接接続できない場合は、公開データの取得に公開CORSプロキシを代替経路として使います（認証情報や設定などは送信しません）。</p>
             <div class="mk-tabs" role="tablist" aria-label="譜面メーカーの表示切替">
               <button type="button" role="tab" data-mktab="ranking" aria-selected="true">ランキング</button>
               <button type="button" role="tab" data-mktab="new" aria-selected="false">新着</button>
@@ -1732,8 +1732,105 @@
 
             const MK_API='https://api.unipjsk.com';
             const mk={tab:'ranking',mode:'daily',diff:'',order:'new_arrival',musicId:null,songTitle:'',
-              items:[],loadedKey:'',req:0,abort:null,chartReq:0,sel:null,sus:'',R:null,name:'',
+              items:[],loadedKey:'',req:0,abort:null,chartReq:0,chartAbort:null,sel:null,sus:'',R:null,name:'',
               listY:0,tags:null,tagsTried:false,renderedSongs:false};
+            /* ---- API取得レイヤー ----
+               api.unipjsk.com は Uni 自身のオリジン以外への CORS 許可を返さないため、
+               GitHub Pages から直接 fetch すると Failed to fetch になる。そこで
+               直接接続 → 公開CORSプロキシ（複数）の順に試し、応答の中身を検証して
+               受け入れる。プロキシへ送るのは公開譜面データの取得URLだけで、
+               認証情報・設定・ユーザー情報は送らない（credentials:'omit'）。 */
+            /* mk-fetch-start */
+            const MK_ROUTES=[
+              {id:'direct',wrap:u=>u},
+              {id:'codetabs',wrap:u=>'https://api.codetabs.com/v1/proxy?quest='+encodeURIComponent(u)},
+              {id:'allorigins',wrap:u=>'https://api.allorigins.win/raw?url='+encodeURIComponent(u)},
+              {id:'corslol',wrap:u=>'https://api.cors.lol/?url='+encodeURIComponent(u)},
+              {id:'corsproxy',wrap:u=>'https://corsproxy.io/?url='+encodeURIComponent(u)}
+            ];
+            const MK_ROUTE_KEY='prsk-mk-route',MK_ROUTE_TTL=6*60*60*1000;
+            /* 前回成功した経路を覚え、一定時間はそれを先に試す（直接接続の失敗待ちを
+               毎回払わないため）。TTLを過ぎたら直接接続から試し直す。 */
+            function mkRouteOrder(stored,now){
+              const ids=MK_ROUTES.map(r=>r.id);
+              if(stored&&ids.includes(stored.id)&&stored.id!=='direct'&&
+                 Number.isFinite(stored.at)&&now-stored.at<MK_ROUTE_TTL)
+                return[stored.id,...ids.filter(id=>id!==stored.id)];
+              return ids;
+            }
+            function mkReadRoute(){
+              try{return JSON.parse(localStorage.getItem(MK_ROUTE_KEY)||'null')}catch(e){return null}
+            }
+            function mkRememberRoute(id){
+              try{localStorage.setItem(MK_ROUTE_KEY,JSON.stringify({id,at:Date.now()}))}catch(e){}
+            }
+            /* 一覧・検索の応答検証：期待する形のJSONでなければ次の経路へ回す
+               （プロキシが200でHTMLエラーページを返す場合など）。 */
+            function mkValidateMeta(text){
+              const data=JSON.parse(String(text).replace(/"userId"\s*:\s*(\d{16,})/g,'"userId":"$1"'));
+              const ok=data&&typeof data==='object'&&
+                (Array.isArray(data.userCustomMusicScorePublishedList)||
+                 (data.userCustomMusicScoreInfoJson&&typeof data.userCustomMusicScoreInfoJson==='object'));
+              if(!ok)throw new Error('unexpected response shape');
+              return data;
+            }
+            /* 譜面本体の応答検証：base64として読め、解凍後JSON（gzip）か
+               素のJSONらしい中身であること。 */
+            function mkValidateBlob(text){
+              const norm=String(text).trim().replace(/^data:[^,]+,/,'').replace(/\s+/g,'')
+                .replace(/-/g,'+').replace(/_/g,'/');
+              if(norm.length<40||!/^[A-Za-z0-9+/]+={0,2}$/.test(norm))throw new Error('not base64');
+              const bin=atob(norm.padEnd(Math.ceil(norm.length/4)*4,'='));
+              const gzip=bin.length>2&&bin.charCodeAt(0)===0x1f&&bin.charCodeAt(1)===0x8b;
+              if(!gzip&&bin.trimStart()[0]!=='{')throw new Error('not a score payload');
+              return text;
+            }
+            /* 経路を順に試して検証済みの応答を返す。validate(text) は受け入れる値を
+               返し、不正なら例外を投げる。外部signalが中断されたら即座に諦め、
+               古いリクエストのために残りの経路を試し続けない。 */
+            async function mkFetchText(url,validate,opts){
+              opts=opts||{};
+              const timeoutMs=opts.timeoutMs||12000,outer=opts.signal||null;
+              const order=mkRouteOrder(mkReadRoute(),Date.now());
+              let lastErr=null,notFound=false;
+              for(let i=0;i<order.length;i++){
+                if(outer&&outer.aborted){const e=new Error('aborted');e.name='AbortError';throw e}
+                if(i>0&&opts.onRetry)opts.onRetry(order[i],i);
+                const route=MK_ROUTES.find(r=>r.id===order[i]);
+                const ctl=typeof AbortController!=='undefined'?new AbortController():null;
+                const onOuterAbort=()=>{if(ctl)ctl.abort()};
+                if(outer&&ctl)outer.addEventListener('abort',onOuterAbort,{once:true});
+                const timer=ctl?setTimeout(()=>ctl.abort(),timeoutMs):null;
+                try{
+                  const r=await fetch(route.wrap(url),{credentials:'omit',referrerPolicy:'no-referrer',
+                    signal:ctl?ctl.signal:undefined});
+                  if(!r.ok){
+                    if(r.status===404){
+                      notFound=true;
+                      /* 直接接続で404ならCORSは通っていて本当に無いので打ち切る */
+                      if(route.id==='direct'){const e=new Error('not found');e.mkNotFound=true;throw e}
+                    }
+                    throw new Error('HTTP '+r.status+' via '+route.id);
+                  }
+                  const text=await r.text();
+                  if(outer&&outer.aborted){const e=new Error('aborted');e.name='AbortError';throw e}
+                  const value=validate(text);
+                  mkRememberRoute(route.id);
+                  return{value,text,route:route.id};
+                }catch(e){
+                  if(e&&e.mkNotFound)throw e;
+                  if(outer&&outer.aborted){const a=new Error('aborted');a.name='AbortError';throw a}
+                  lastErr=e; /* タイムアウト・接続失敗・検証失敗は次の経路へ */
+                }finally{
+                  if(timer)clearTimeout(timer);
+                  if(outer&&ctl)outer.removeEventListener('abort',onOuterAbort);
+                }
+              }
+              const err=new Error('all routes failed'+(lastErr?': '+lastErr.message:''));
+              err.mkNotFound=notFound;
+              throw err;
+            }
+            /* mk-fetch-end */
             const mkSong=id=>songs.find(s=>s.id===Number(id))||null;
             const mkDiff=d=>DIFFS.includes(String(d||'').toLowerCase())?String(d).toLowerCase():'master';
             const mkStatus=t=>{$('#mk-st').textContent=t||''};
@@ -1789,18 +1886,18 @@
               mk.abort=typeof AbortController!=='undefined'?new AbortController():null;
               mkStatus('譜面一覧を取得しています…');$('#mk-results').innerHTML='';$('#mk-cnt').textContent='';
               try{
-                const r=await fetch(key,{credentials:'omit',referrerPolicy:'no-referrer',
-                  signal:mk.abort?mk.abort.signal:undefined});
+                const{value:data}=await mkFetchText(key,mkValidateMeta,{
+                  signal:mk.abort?mk.abort.signal:null,timeoutMs:12000,
+                  onRetry:()=>{if(my===mk.req)mkStatus('譜面一覧を取得しています…（接続方法を切り替えています）')}});
                 if(my!==mk.req)return;
-                if(!r.ok)throw new Error(r.status===404?'譜面が見つかりませんでした':'取得に失敗しました（HTTP '+r.status+'）');
-                const text=await r.text();if(my!==mk.req)return;
-                const data=JSON.parse(text.replace(/"userId"\s*:\s*(\d{16,})/g,'"userId":"$1"'));
                 mk.items=mkNormalize(data);mk.loadedKey=key;
                 mkStatus('');mkRenderList();mkLoadTags();
               }catch(e){
                 if(my!==mk.req||(e&&e.name==='AbortError'))return;
                 mk.items=[];mk.loadedKey='';
-                mkStatus('譜面一覧を取得できませんでした：'+e.message+'。通信状況を確認して再読み込みしてください。');
+                mkStatus(e&&e.mkNotFound
+                  ?'譜面が見つかりませんでした。譜面IDを確認してください。'
+                  :'譜面一覧を取得できませんでした。直接接続と代替の接続方法（公開CORSプロキシ）をすべて試しましたが、Uni PJSK ViewerのAPIに接続できませんでした。時間をおいて再読み込みしてください。');
                 console.error(e);
               }
             }
@@ -1889,14 +1986,15 @@
               $('#mk-list').hidden=true;$('#mk-chartview').hidden=false;scrollTo(0,0);
               $('#mk-chart').innerHTML='';$('#mk-info').innerHTML='';
               const my=++mk.chartReq;
+              if(mk.chartAbort)mk.chartAbort.abort();
+              mk.chartAbort=typeof AbortController!=='undefined'?new AbortController():null;
               $('#mk-cst').textContent='譜面データを取得しています…';
               try{
                 if(!/^[0-9a-f]{64}\/[0-9a-f]{64}$/.test(it.path))throw new Error('譜面データのパスが不正です');
-                const r=await fetch(MK_API+'/blob/custom-music-score/full/'+it.path,
-                  {credentials:'omit',referrerPolicy:'no-referrer'});
+                const{text}=await mkFetchText(MK_API+'/blob/custom-music-score/full/'+it.path,mkValidateBlob,{
+                  signal:mk.chartAbort?mk.chartAbort.signal:null,timeoutMs:15000,
+                  onRetry:()=>{if(my===mk.chartReq)$('#mk-cst').textContent='譜面データを取得しています…（接続方法を切り替えています）'}});
                 if(my!==mk.chartReq)return;
-                if(!r.ok)throw new Error('譜面データの取得に失敗しました（HTTP '+r.status+'）');
-                const text=await r.text();if(my!==mk.chartReq)return;
                 $('#mk-cst').textContent='譜面データを変換しています…';
                 const jsonText=await mkDecodeScore(text);if(my!==mk.chartReq)return;
                 const json=JSON.parse(jsonText);
@@ -1906,8 +2004,11 @@
                 mk.sus=conv.sus;mk.warnings=conv.warnings;
                 if(mkDraw())$('#mk-cst').textContent='';
               }catch(e){
-                if(my!==mk.chartReq)return;
-                $('#mk-cst').textContent='譜面を開けませんでした：'+e.message;console.error(e);
+                if(my!==mk.chartReq||(e&&e.name==='AbortError'))return;
+                $('#mk-cst').textContent=(e&&e.message&&e.message.indexOf('all routes failed')===0)
+                  ?'譜面を開けませんでした。直接接続と代替の接続方法（公開CORSプロキシ）をすべて試しましたが、譜面データを取得できませんでした。時間をおいてもう一度お試しください。'
+                  :'譜面を開けませんでした：'+e.message;
+                console.error(e);
               }
             }
             function mkEnsure(){
@@ -1966,6 +2067,7 @@
             });
             $('#mk-back').onclick=()=>{
               mk.chartReq++;
+              if(mk.chartAbort)mk.chartAbort.abort();
               $('#mk-chartview').hidden=true;$('#mk-list').hidden=false;
               scrollTo(0,mk.listY);
             };
