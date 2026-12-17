@@ -374,9 +374,10 @@
                 <select id="plDv">
                   <option value="sekai">セカイバージョン</option>
                   <option value="virtual_singer">バーチャルシンガーバージョン</option>
+                  <option value="none">なし（音源を取得しない）</option>
                 </select>
                 <div class="mut">
-                  譜面再生を開いたときに選ばれるボーカルです。選んだバージョンがない曲では、もう一方のバージョンを使います。
+                  譜面再生を開いたときに選ばれるボーカルです。選んだバージョンがない曲では、もう一方のバージョンを使います。「なし」ではボーカル音源を取得せず無音で開きます（再生画面で後からボーカルに切り替えられます）。
                 </div>
               </div>
               <div class="fld">
@@ -1145,7 +1146,7 @@
             const pref=clamp;
             const vs=()=>({slideOpacity:cfg.sl/100,guideOpacity:cfg.gd/100,mirror:cfg.mirror});
             /* 譜面再生の設定。再生画面（openPlayer）と設定画面の両方がこれを読む（スライド/ガイドの透明度とミラーは「表示の設定」と共通） */
-            const playPrefs=()=>{const pp=loadPrefs().player||{},ab=pp.apb!=null?pp.apb:pp.ap!=null?100-pp.ap:null /* 新：apb＝レーン奥からの%。旧設定 ap（見える範囲%・100=全体）は 100-ap に読み替え */;return{spd:Math.round(pref(pp.spd,6,1,12)*100)/100,rate:Math.round(pref(pp.rate,1,.25,1)*100)/100,ap:Math.round(pref(ab,0,0,100)),sf:pp.sf==null?true:!!pp.sf,rk:pp.rk==='keep'?'keep':'all',sl:vs().slideOpacity,gd:vs().guideOpacity,mirror:vs().mirror,ao:Math.round(pref(pp.aoff,0,-3,3)*100)/100,vol:pref(pp.vol,1,0,1),dv:pp.dv==='virtual_singer'?'virtual_singer':'sekai',vw:pp.vw==='game'?'game':'flat',skin:pp.skin==='02'?'02':'01',se:(pp.se==='02'||pp.se==='off')?pp.se:'01',seVol:pref(pp.seVol,.9,0,1),bgb:pref(pp.bgb,1,.2,1.5),fxp:pp.fxp===1?1:0}};
+            const playPrefs=()=>{const pp=loadPrefs().player||{},ab=pp.apb!=null?pp.apb:pp.ap!=null?100-pp.ap:null /* 新：apb＝レーン奥からの%。旧設定 ap（見える範囲%・100=全体）は 100-ap に読み替え */;return{spd:Math.round(pref(pp.spd,6,1,12)*100)/100,rate:Math.round(pref(pp.rate,1,.25,1)*100)/100,ap:Math.round(pref(ab,0,0,100)),sf:pp.sf==null?true:!!pp.sf,rk:pp.rk==='keep'?'keep':'all',sl:vs().slideOpacity,gd:vs().guideOpacity,mirror:vs().mirror,ao:Math.round(pref(pp.aoff,0,-3,3)*100)/100,vol:pref(pp.vol,1,0,1),dv:(pp.dv==='virtual_singer'||pp.dv==='none')?pp.dv:'sekai',vw:pp.vw==='game'?'game':'flat',skin:pp.skin==='02'?'02':'01',se:(pp.se==='02'||pp.se==='off')?pp.se:'01',seVol:pref(pp.seVol,.9,0,1),bgb:pref(pp.bgb,1,.2,1.5),fxp:pp.fxp===1?1:0}};
             const st=t=>{const e=$('#st');e.textContent=t;e.hidden=!t;clearTimeout(stT);if(t&&!/…$/.test(t))stT=setTimeout(()=>e.hidden=true,6000)};
             const jget=async u=>{try{const r=await fetch(MASTER+u);if(!r.ok)throw 0;kcM('master/'+u,r.clone());return await r.json()}catch(e){const c=await CC.get('master/'+u);if(c)return c.json();throw e}}; /* 通信優先・失敗時はキャッシュ */
             const fd=ms=>{if(!ms)return'-';const d=new Date(ms);return`${d.getFullYear()}/${pad(d.getMonth()+1,2)}/${pad(d.getDate(),2)}`};
@@ -4872,7 +4873,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              /* ---- 状態 ---- */
              const pf=D.pf;let spd=pf.spd,rate=pf.rate,sl=pf.sl,gd=pf.gd,mir=pf.mirror,pps=JY/TT(spd),ap=pf.ap,tp=0,rk=pf.rk,skin=pf.skin,seSet=pf.se,seVol=pf.seVol,bgB=pf.bgb,fxq=pf.fxp,cur=-LEAD,playing=false,last=0,need=true,raf=0,drag=false;const inv=()=>{need=true;if(!raf&&!document.hidden)raf=requestAnimationFrame(loop)};
              const KEY='sekaiChartViewer.settings.v1';
-             const FS=D.fs||0;let ao=pf.ao,vl=pf.vol,VL=[],vi=0,ctx,gn,src=null,ab=null,B=0,T0=0,AR=1,gen=0,rtm;
+             const FS=D.fs||0;let ao=pf.ao,vl=pf.vol,VL=[],vi=pf.dv==='none'?-1:0,ctx,gn,src=null,ab=null,B=0,T0=0,AR=1,gen=0,rtm,lac=null; /* vi=-1 はボーカル「なし」 */
              const save=()=>{try{const v=JSON.parse(localStorage.getItem(KEY))||{},p={...(v.player||{}),spd,rate,sl,gd,mirror:mir,apb:ap,sf,rk,aoff:ao,vol:vl,vw:view,skin,se:seSet,seVol,bgb:bgB,fxp:fxq};delete p.vt;delete p.ap;v.player=p;localStorage.setItem(KEY,JSON.stringify(v))}catch(e){}try{if(parent&&parent.__setShared)parent.__setShared({slideOpacity:sl,guideOpacity:gd,mirror:mir})}catch(e){}}; /* 透明度・ミラーはアプリ全体の表示設定にも反映 */
              /* ---- 音源：ボーカル取得／速度に合わせた音声変換(WSOLA・音程維持)／再生。譜面時刻は音声クロックに同期 ---- */
              const MD='https://sekai-world.github.io/sekai-master-db-diff/',SC=new Map();
@@ -4909,10 +4910,14 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               Y.forEach((y,c)=>out.copyToChannel(y.subarray(0,L),c));return out;
              }
              const load=async()=>{
-              const g=++gen,v=VL[vi],st=m=>{if(g===gen)$('astat').textContent=m};aStop();ab=null;if(!v){if(window.__ldA)__ldA();return}
+              const g=++gen,v=vi>=0?VL[vi]:null,st=m=>{if(g===gen)$('astat').textContent=m};aStop();ab=null;
+              if(lac){lac.abort();lac=null} /* 前のボーカルの取得中ダウンロードは中止する */
+              if(!v){st('');if(window.__ldA)__ldA();return} /* 「なし」: ボーカル音源を取得しない（無音再生） */
               try{
                let o=SC.get(v.a);
-               if(!o){st('音源を読み込み中…');let r=null;try{r=await parent.__cget('audio/'+v.a)}catch(e){}r=r||await fetch(`https://storage.sekai.best/sekai-jp-assets/music/long/${v.a}/${v.a}.mp3`,{credentials:'omit',referrerPolicy:'no-referrer'});if(!r.ok)throw new Error('HTTP '+r.status);o=await getCtx().decodeAudioData(await r.arrayBuffer());SC.set(v.a,o);if(SC.size>2)SC.delete(SC.keys().next().value)}
+               if(!o){st('音源を読み込み中…');let r=null;try{r=await parent.__cget('audio/'+v.a)}catch(e){}if(g!==gen)return;
+                if(!r){const ac=window.AbortController?new AbortController():null;lac=ac;try{r=await fetch(`https://storage.sekai.best/sekai-jp-assets/music/long/${v.a}/${v.a}.mp3`,{credentials:'omit',referrerPolicy:'no-referrer',signal:ac?ac.signal:undefined})}finally{if(lac===ac)lac=null}}
+                if(!r.ok)throw new Error('HTTP '+r.status);o=await getCtx().decodeAudioData(await r.arrayBuffer());if(g!==gen)return;SC.set(v.a,o);if(SC.size>2)SC.delete(SC.keys().next().value)}
                if(g!==gen)return;
                const rt=rate;let b=o;
                if(rt<1)b=await stretch(o,rt,async p=>{if(g!==gen)throw 0;st(`速度 ${rt.toFixed(2)}× 用に音声を変換中… ${Math.round(p*100)}%`);await yd()});
@@ -4920,8 +4925,8 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
                ab={buf:b,r:rt};st('');aStart();if(window.__ldA)__ldA();
               }catch(e){if(window.__ldA)__ldA();st('音源を取得できません（'+(e&&e.message||'通信/CORS')+'）')}
              };
-             /* 設定のデフォルトボーカルで初期選択（その種別がなければもう一方、どちらもなければ先頭） */
-             const defVocal=()=>{for(const t of pf.dv==='virtual_singer'?['virtual_singer','sekai']:['sekai','virtual_singer']){const i=VL.findIndex(v=>v.t===t);if(i>=0)return i}return 0};
+             /* 設定のデフォルトボーカルで初期選択（「なし」は -1。その種別がなければもう一方、どちらもなければ先頭） */
+             const defVocal=()=>{if(pf.dv==='none')return -1;for(const t of pf.dv==='virtual_singer'?['virtual_singer','sekai']:['sekai','virtual_singer']){const i=VL.findIndex(v=>v.t===t);if(i>=0)return i}return 0};
              const initA=async()=>{
               const sel=$('vocal');if(D.mid==null){if(window.__ldA)__ldA();sel.options[0].text='（曲未選択のため音源なし）';return}
               try{
@@ -4929,8 +4934,10 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
                const G=new Map(gc.map(c=>[c.id,(c.firstName||'')+(c.givenName||'')])),O=new Map(oc.map(c=>[c.id,c.name]));
                VL=mv.filter(v=>v.musicId===D.mid).sort((a,b)=>a.seq-b.seq).map(v=>({a:v.assetbundleName,t:v.musicVocalType,l:(v.caption||v.musicVocalType)+(v.characters&&v.characters.length?'：'+v.characters.slice().sort((a,b)=>a.seq-b.seq).map(c=>(c.characterType==='game_character'?G:O).get(c.characterId)||'?').join('、'):'')}));
                if(!VL.length)throw new Error('この曲のボーカル情報がありません');
-               sel.length=0;VL.forEach((v,i)=>sel.add(new Option(v.l,i)));vi=defVocal();sel.value=vi;sel.disabled=false;load();
-              }catch(e){if(window.__ldA)__ldA();sel.options[0].text='取得失敗';$('astat').textContent='ボーカル情報を取得できません（'+(e&&e.message||'通信/CORS')+'）'}
+               sel.length=0;sel.add(new Option('なし（音源を取得しない）',-1));VL.forEach((v,i)=>sel.add(new Option(v.l,i)));vi=defVocal();sel.value=vi;sel.disabled=false;load();
+              }catch(e){if(window.__ldA)__ldA();
+               if(pf.dv==='none'){sel.length=0;sel.add(new Option('なし（音源を取得しない）',-1));vi=-1;sel.value=-1;sel.disabled=false;$('astat').textContent=''} /* 「なし」なら一覧が取れなくても無音で開ける */
+               else{sel.options[0].text='取得失敗';$('astat').textContent='ボーカル情報を取得できません（'+(e&&e.message||'通信/CORS')+'）'}}
              };
              const fmt=t=>{t=Math.max(0,t);const m=Math.floor(t/60),s=t-m*60;return m+':'+(s<10?'0':'')+s.toFixed(1)};
              /* ---- 1フレームの描画：現在時刻 t から全要素の位置を計算（状態を持たないのでシーク・巻き戻しも同じ処理） ---- */
