@@ -53,7 +53,15 @@
       .dbtn b{font-size:15px}.dbtn span{font-size:26px;font-weight:800;line-height:1.2}.dbtn small{color:#fffd}
       .cbar{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;margin:10px 0}
       #s-chart{display:flex;flex-direction:column;height:calc(100dvh - 80px);min-height:560px}#s-chart>.card{flex:none}#s-chart>#bk{align-self:flex-start;flex:none}#chart{flex:1;min-height:260px;overflow:auto;background:#111827;border-radius:12px;color:#c4d2e4}
-      #orig-chart{min-height:260px;max-height:calc(100dvh - 80px);overflow:auto;background:#111827;border-radius:12px;color:#c4d2e4}
+      #orig-chart,#mk-chart{min-height:260px;max-height:calc(100dvh - 80px);overflow:auto;background:#111827;border-radius:12px;color:#c4d2e4}
+      .mk-tabs{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0}.mk-tabs button{background:#e8f1fb;color:var(--ink)}.mk-tabs button[aria-selected="true"]{background:var(--acc);color:#fff}
+      .mk-row{display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin:8px 0}.mk-row select,.mk-row input{width:auto;flex:1 1 140px;min-width:0}.mk-row input[type=number]{flex:0 1 96px}.mk-row label{font-weight:700;font-size:12px;color:var(--mut)}
+      #mk-results{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,320px),1fr));gap:10px;margin-top:10px}
+      .mk-item{display:flex;gap:10px;text-align:left;align-items:flex-start;background:#fff;color:var(--ink);border:1px solid var(--ln);border-radius:12px;padding:10px;font-weight:400}
+      .mk-item:hover{background:#e9f8f5}.mk-item img{width:64px;height:64px;border-radius:10px;flex:none;background:#eef;object-fit:cover}
+      .mk-item span{min-width:0;flex:1}.mk-item b,.mk-item small{display:block;overflow:hidden;text-overflow:ellipsis}
+      .mk-item b{white-space:nowrap}.mk-item .mk-desc{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+      .mk-cands{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0}.mk-cands button{background:#e8f1fb;color:var(--ink);font-weight:400;padding:6px 10px}
       #orig-sus{width:100%;min-height:220px;font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px;line-height:1.5;resize:vertical}
       .msg{padding:30px}#chart img.sv{display:block;height:auto}
       #p-settings h2{font-size:16px;margin:0 0 14px}
@@ -168,6 +176,7 @@
       <a href="#home" data-p="home">ホーム</a>
       <a href="#songs" data-p="songs">曲を探す</a>
       <a href="#original" data-p="original">オリジナル譜面</a>
+      <a href="#maker" data-p="maker">譜面メーカー</a>
       <a href="#settings" data-p="settings">設定</a>
     </nav>
     <main>
@@ -285,6 +294,78 @@
           <div class="info" id="orig-info"></div>
         </div>
         <div id="orig-chart"></div>
+      </section>
+      <section id="p-maker" class="pg" hidden="">
+        <div id="mk-list">
+          <div class="card">
+            <h2>譜面メーカー</h2>
+            <p class="mut">公開されているカスタム譜面（谱面Maker）を検索して、通常の譜面と同じ平面表示・譜面再生・拡大表示で見られます。譜面データは Uni PJSK Viewer のAPI（api.unipjsk.com）から取得し、ブラウザ内で変換します。</p>
+            <div class="mk-tabs" role="tablist" aria-label="譜面メーカーの表示切替">
+              <button type="button" role="tab" data-mktab="ranking" aria-selected="true">ランキング</button>
+              <button type="button" role="tab" data-mktab="new" aria-selected="false">新着</button>
+              <button type="button" role="tab" data-mktab="search" aria-selected="false">検索</button>
+            </div>
+            <div id="mk-rank-ctl" class="mk-row">
+              <select id="mk-rank-mode" aria-label="ランキングの期間">
+                <option value="daily">日次ランキング</option>
+                <option value="total">累計ランキング</option>
+              </select>
+              <label for="mk-lvmin">Lv</label>
+              <input id="mk-lvmin" type="number" min="1" max="99" value="26" aria-label="レベルの下限">
+              <span aria-hidden="true">〜</span>
+              <input id="mk-lvmax" type="number" min="1" max="99" value="36" aria-label="レベルの上限">
+            </div>
+            <div id="mk-search-ctl" hidden="">
+              <div class="mk-row">
+                <input id="mk-qid" type="search" placeholder="譜面IDで検索" aria-label="譜面IDで検索">
+                <button type="button" id="mk-id-go">ID検索</button>
+              </div>
+              <div class="mk-row">
+                <input id="mk-qsong" type="search" placeholder="曲名・読み・曲IDで検索して選ぶ" aria-label="曲名で検索">
+                <select id="mk-order" aria-label="検索結果の並び順">
+                  <option value="new_arrival">新着順</option>
+                  <option value="review_count">評価数順</option>
+                  <option value="review_count_daily">日次評価数順</option>
+                  <option value="popular_daily">日次人気順</option>
+                  <option value="high_difficulty">高難易度順</option>
+                  <option value="random">ランダム</option>
+                </select>
+              </div>
+              <div class="mk-cands" id="mk-cands"></div>
+              <p class="mut" id="mk-sel-song" role="status"></p>
+            </div>
+            <div class="mk-row">
+              <label for="mk-diff">難易度</label>
+              <select id="mk-diff" aria-label="難易度フィルタ">
+                <option value="">すべて</option>
+                <option value="easy">EASY</option>
+                <option value="normal">NORMAL</option>
+                <option value="hard">HARD</option>
+                <option value="expert">EXPERT</option>
+                <option value="master">MASTER</option>
+                <option value="append">APPEND</option>
+              </select>
+              <button type="button" id="mk-reload" class="g">再読み込み</button>
+            </div>
+            <p class="mut" id="mk-st" role="status"></p>
+            <div class="mut" id="mk-cnt"></div>
+            <div id="mk-results"></div>
+          </div>
+        </div>
+        <div id="mk-chartview" hidden="">
+          <button type="button" class="g" id="mk-back">‹ 譜面メーカーの一覧に戻る</button>
+          <div class="card" style="margin-top:12px">
+            <div class="info" id="mk-info"></div>
+            <div class="cbar">
+              <button type="button" id="mk-zoom">拡大表示</button>
+              <button type="button" id="mk-play">譜面再生</button>
+              <button type="button" id="mk-dlSvg" class="g">SVGで保存</button>
+              <button type="button" id="mk-dlPng" class="g">PNGで保存</button>
+            </div>
+            <p class="mut" id="mk-cst" role="status"></p>
+          </div>
+          <div id="mk-chart"></div>
+        </div>
       </section>
       <section id="p-settings" class="pg" hidden="">
         <div class="card">
@@ -508,6 +589,19 @@
             const gcd=(a,b)=>b?gcd(b,a%b):Math.abs(a);
             const b36=c=>{const n=parseInt(String(c),36);return Number.isFinite(n)?n:-1};
             function scorePairs(data,measure,warnings,lineNo){
+              /* セル単位の速度比記法「xx,ratio xx,ratio …」（再生側 SekaiSUS と同じ形式）。
+                 平面表示では速度比自体は使わず、セルの位置だけを読み取る。 */
+              if(String(data).includes(',')){
+                const cells=[...String(data).matchAll(/([0-9A-Za-z]{2}),(-?[\d.]+)\s*/g)],out=[];
+                cells.forEach((m,i)=>{
+                  const v=m[1].toUpperCase();if(v==='00')return;
+                  const type=b36(v[0]),width=b36(v[1]);
+                  if(type<0||width<0){warnings.push(`行${lineNo}: 不正なBase36値「${v}」`);return}
+                  const num=measure*cells.length+i,den=cells.length,g=gcd(num,den)||1;
+                  out.push({v,t:type,w:width,bar:num/den,bk:`${num/g}/${den/g}`});
+                });
+                return out;
+              }
               const d=String(data).toUpperCase(),L=d.length,out=[];
               if(!L)return out;
               if(L%2)warnings.push(`行${lineNo}: データ長が奇数のため末尾1文字を無視しました`);
@@ -1336,6 +1430,551 @@
             $('#orig-zoom').onclick=()=>{if(!drawOriginalChart())return;const h=$('#goR').onclick;if(typeof h==='function')h()};
             $('#orig-dlSvg').onclick=()=>{if(!origR){st('保存にはまず「描画する」で譜面を表示してください');return}saveChart(origR,'svg',origName)};
             $('#orig-dlPng').onclick=()=>{if(!origR){st('保存にはまず「描画する」で譜面を表示してください');return}saveChart(origR,'png',origName)};
+            /* ================= 譜面メーカー（公開カスタム譜面） =================
+               Uni PJSK Viewer のAPI（api.unipjsk.com）から公開カスタム譜面の
+               一覧と本体（base64+gzipのJSON）を取得し、ブラウザ内でSUSへ変換して
+               既存の parseSUS → render / 譜面再生 / 拡大表示に載せる。
+               変換はゲーム由来JSONの形式仕様から自前実装したもの。 */
+            /* mk-convert-start */
+            function mkConvertScore(json,meta){
+              meta=meta||{};
+              const TPB=480,warnings=[];
+              const num=v=>{const n=Number(v);return Number.isFinite(n)?n:0};
+              const fmt=v=>String(parseFloat(Number(v).toFixed(6)));
+              const cleanMeta=v=>String(v==null?'':v).replace(/["\r\n]+/g,' ').trim().slice(0,120);
+              const events=(Array.isArray(json&&json.MusicScoreEventDataList)?json.MusicScoreEventDataList:[])
+                .slice().sort((a,b)=>num(a.ticks)-num(b.ticks)||num(a.eventType)-num(b.eventType));
+              const isRenderable=n=>Number(n.noteBaseType)!==7&&Number(n.category)!==12;
+              const notes=(Array.isArray(json&&json.NoteList)?json.NoteList:[]).filter(isRenderable)
+                .slice().sort((a,b)=>num(a.ticks)-num(b.ticks)||num(a.laneStart)-num(b.laneStart)||num(a.id)-num(b.id));
+              let maxTick=0;notes.forEach(n=>maxTick=Math.max(maxTick,Math.round(num(n.ticks))));
+              events.forEach(e=>maxTick=Math.max(maxTick,Math.round(num(e.ticks))));
+              /* ---- 拍子から小節割りを決める（拍子変更が小節途中の場合はそこで小節を切る） ---- */
+              const beatLen=v=>{
+                if(typeof v==='string'){const m=v.trim().match(/^(\d+(?:\.\d+)?)\/(\d+(?:\.\d+)?)$/);
+                  if(m&&Number(m[2])>0)return Math.min(16,Math.max(.25,Number(m[1])*4/Number(m[2])))}
+                const n=num(v);return n>0?Math.min(16,Math.max(.25,n)):4;
+              };
+              const bars=[];let barStart=0,barBeats=4,barLen=TPB*4;
+              for(const e of events){
+                if(Number(e.eventType)!==3)continue;
+                const t=Math.max(0,Math.round(num(e.ticks))),nb=beatLen(e.changeValue);
+                while(barStart+barLen<=t){bars.push({start:barStart,len:barLen,beats:barBeats});barStart+=barLen}
+                if(t>barStart){bars.push({start:barStart,len:t-barStart,beats:(t-barStart)/TPB});barStart=t}
+                barBeats=nb;barLen=Math.max(1,Math.round(nb*TPB));
+              }
+              while(barStart<=maxTick){bars.push({start:barStart,len:barLen,beats:barBeats});barStart+=barLen}
+              if(!bars.length)bars.push({start:0,len:TPB*4,beats:4});
+              const barOf=tick=>{
+                tick=Math.max(0,Math.round(tick));
+                let lo=0,hi=bars.length-1,idx=0;
+                while(lo<=hi){const mid=(lo+hi)>>1;if(bars[mid].start<=tick){idx=mid;lo=mid+1}else hi=mid-1}
+                return{bar:idx,off:tick-bars[idx].start,len:bars[idx].len};
+              };
+              /* ---- BPM / 全体速度 / SE音量のタイムライン ---- */
+              const timeline=(type,fallback)=>{
+                const map=new Map();
+                for(const e of events)if(Number(e.eventType)===type){
+                  const v=num(e.changeValue);map.set(Math.max(0,Math.round(num(e.ticks))),v>0?v:fallback);
+                }
+                let list=[...map.entries()].sort((a,b)=>a[0]-b[0]);
+                if(!list.length)list=[[0,fallback]];
+                else if(list[0][0]>0)list.unshift([0,type===0?list[0][1]:fallback]);
+                return list.filter((e,i)=>i===0||e[1]!==list[i-1][1]);
+              };
+              const bpmTl=timeline(0,120),spdTl=timeline(1,1),volTl=timeline(2,1);
+              const spdTrivial=spdTl.every(e=>Math.abs(e[1]-1)<=1e-9);
+              const tilLine=(id,list)=>`#TIL${id}: "`+list.map(([t,v])=>{const b=barOf(t);return `${b.bar}'${b.off}:${fmt(v)}`}).join(',')+'"';
+              /* ---- ノーツ種別の判定 ---- */
+              const laneOf=n=>Math.round(num(n.laneStart))+2;
+              const widthOf=n=>Math.max(1,Math.round(num(n.laneEnd))-Math.round(num(n.laneStart))+1);
+              const ratioOf=n=>{const r=num(n.speedRatio);return r>0&&Math.abs(r-1)>1e-4?r:1};
+              const baseOf=n=>Number(n.noteBaseType),catOf=n=>Number(n.category);
+              /* SUSタップ種別: 1通常 2クリティカル 3フリック 5トレース 6クリティカルトレース 7/8キャンセル */
+              const tapTypeOf=(n,fallback)=>{
+                const base=baseOf(n),cat=catOf(n),cr=!!n.type;
+                if(cat===6||base===11||base===4)return cr?6:5;
+                if(base===9||base===12)return cr?8:7;
+                if(base===8||base===3||base===1||base===2)return cr?2:1;
+                return fallback==null?1:fallback;
+              };
+              const isVisRelay=n=>baseOf(n)===5||catOf(n)===2;
+              const visRelayPath=n=>isVisRelay(n)&&n.isSkip===false;
+              const isVisRelayAttach=n=>isVisRelay(n)&&!visRelayPath(n);
+              const isDecoNote=n=>catOf(n)===9||baseOf(n)===10||baseOf(n)===13;
+              const isInvisible=n=>baseOf(n)===6||baseOf(n)===14||catOf(n)===11;
+              const slideTypeOf=(n,isLast)=>{
+                const base=baseOf(n);
+                if(isLast)return 2;
+                if(base===2||base===8||base===9||base===10)return 1;
+                if(base===1||base===3||base===11||base===12||base===13)return 2;
+                if(isInvisible(n))return 5;
+                return 3;
+              };
+              const flickDir=d=>Number(d)===1?3:Number(d)===2?4:1; /* SUS方向: 1上 3左 4右 */
+              const slotKey=n=>Math.round(num(n.ticks))+':'+laneOf(n)+':'+widthOf(n);
+              const tapSlotKey=n=>Math.round(num(n.ticks))+':'+laneOf(n);
+              /* ---- 接続チェーンの復元 ---- */
+              const conn=v=>v===undefined||v===null?-1:v;
+              const byId=new Map(notes.map(n=>[n.id,n]));
+              const connected=new Set(),chains=[];
+              for(const n of notes){
+                if(connected.has(n))continue;
+                if(conn(n.nextConnectionId)===-1&&conn(n.previousConnectionId)===-1)continue;
+                if(conn(n.previousConnectionId)!==-1)continue;
+                const chain=[];let cur=n;
+                while(cur&&!connected.has(cur)){chain.push(cur);connected.add(cur);
+                  cur=conn(cur.nextConnectionId)===-1?null:byId.get(cur.nextConnectionId)}
+                if(chain.length)chains.push(chain);
+              }
+              for(const n of notes)if(!connected.has(n)&&(conn(n.nextConnectionId)!==-1||conn(n.previousConnectionId)!==-1)){
+                chains.push([n]);connected.add(n);
+              }
+              const normalizeChain=chain=>{
+                const out=[];
+                for(let i=0;i<chain.length;i++){
+                  const n=chain[i],next=chain[i+1];
+                  if(next&&isVisRelay(n)&&isVisRelay(next)&&Math.abs(num(next.ticks)-num(n.ticks))<=1)continue;
+                  if(n.isSkip===true&&isInvisible(n)&&conn(n.previousConnectionId)!==-1&&conn(n.nextConnectionId)!==-1)continue;
+                  out.push(n);
+                }
+                return out;
+              };
+              const normChains=chains.map(normalizeChain);
+              const isDecoChain=c=>c.some(isDecoNote);
+              const chainCurve=c=>c.some(n=>Number(n.noteLineType||0)!==0);
+              const connectedSlots=new Set(),decoSlots=new Set(),standaloneSlots=new Set(),occupied=new Set();
+              normChains.forEach(c=>{const set=isDecoChain(c)?decoSlots:connectedSlots;c.forEach(n=>set.add(slotKey(n)))});
+              const addsTap=(n,slideType,curveAttach)=>{
+                const base=baseOf(n),cat=catOf(n);
+                return (slideType===3&&curveAttach&&isVisRelay(n))||base===3||cat===3||base===4||cat===8||
+                  base===8||base===11||base===9||base===12||(!!n.type&&(base===1||base===2));
+              };
+              normChains.forEach(c=>{
+                if(c.length<2)return;
+                const curve=chainCurve(c);
+                c.forEach((n,i)=>{if(!isVisRelayAttach(n)&&addsTap(n,slideTypeOf(n,i===c.length-1),curve))occupied.add(tapSlotKey(n))});
+              });
+              notes.forEach(n=>{if(!connected.has(n)){occupied.add(tapSlotKey(n));standaloneSlots.add(slotKey(n))}});
+              const isHiddenHead=c=>{
+                const f=c[0],l=c[c.length-1];
+                return !!(f&&l&&baseOf(f)===9&&baseOf(l)===12&&catOf(l)===5&&standaloneSlots.has(slotKey(f)));
+              };
+              const hiddenHeadSlots=new Set();
+              normChains.forEach(c=>{if(isHiddenHead(c))hiddenHeadSlots.add(slotKey(c[0]))});
+              const shiftSlot=n=>{
+                if(!occupied.has(tapSlotKey(n))){occupied.add(tapSlotKey(n));return n}
+                const w=widthOf(n),maxStart=Math.max(0,12-w),cands=[];
+                for(let i=0;i<=maxStart;i++)cands.push(i);
+                cands.sort((a,b)=>Math.abs(a-num(n.laneStart))-Math.abs(b-num(n.laneStart)));
+                const t=Math.round(num(n.ticks));
+                const found=cands.find(c=>!occupied.has(t+':'+(c+2)));
+                if(found===undefined)return n;
+                const placed={...n,laneStart:found,laneEnd:found+w-1};
+                occupied.add(tapSlotKey(placed));return placed;
+              };
+              /* ---- SUSセルへの変換 ---- */
+              const cells=[];let droppedLane=0,droppedOrphan=0,unknownKind=0;
+              const pushCell=(tick,lane,width,kind,type,ch,ratio)=>{
+                lane=Math.round(lane);width=Math.round(width);
+                if(!(lane>=2&&lane<=13)){droppedLane++;return}
+                width=Math.min(width,14-lane);if(width<1){droppedLane++;return}
+                cells.push({tick:Math.max(0,Math.round(tick)),lane,width,kind,type,ch:ch||0,ratio:ratio||1});
+              };
+              const chanAvail={slide:new Array(36).fill(-Infinity),guide:new Array(36).fill(-Infinity)};
+              let chanReuse=0;
+              const allocChannel=(kind,startTick,endTick)=>{
+                const avail=chanAvail[kind];
+                let ch=avail.findIndex(v=>v<startTick);
+                if(ch===-1){ch=avail.indexOf(Math.min(...avail));chanReuse++}
+                avail[ch]=Math.max(avail[ch],endTick);return ch;
+              };
+              for(const chain of normChains){
+                if(chain.length<2){droppedOrphan+=chain.length;continue}
+                const deco=isDecoChain(chain),kind=deco?'guide':'slide';
+                const ch=allocChannel(kind,num(chain[0].ticks),num(chain[chain.length-1].ticks));
+                const hiddenHead=isHiddenHead(chain);
+                chain.forEach((n,i)=>{
+                  const base=baseOf(n),cat=catOf(n),isLast=i===chain.length-1;
+                  const origType=slideTypeOf(n,isLast);
+                  const out=(origType===3&&isVisRelayAttach(n))?shiftSlot(n):n;
+                  const lane=laneOf(out),width=widthOf(out),ratio=ratioOf(n);
+                  const susType=i===0?1:isLast?2:(isInvisible(n)?5:3);
+                  pushCell(n.ticks,lane,width,kind,susType,ch,ratio);
+                  let tap=null,dir=null;
+                  if(deco&&n.type&&(base===10||base===13))tap=8;
+                  else if(hiddenHead&&i===0&&(base===9||base===12))tap=null; /* 同位置の単体ノーツが頭の見た目になるため、キャンセル付属は重ねない */
+                  else if(origType===3&&isVisRelayAttach(n))tap=3;
+                  else if(base===3||cat===3){tap=tapTypeOf(n);dir=flickDir(n.direction)}
+                  else if(base===4||cat===8){tap=tapTypeOf(n);dir=flickDir(n.direction)}
+                  else if(base===8||base===11||base===9||base===12)tap=tapTypeOf(n);
+                  else if(n.type&&(base===1||base===2))tap=2;
+                  const lt=Number(n.noteLineType||0);
+                  if(lt===1)dir=5;else if(lt===2)dir=2; /* 曲線制御がフリック方向より優先 */
+                  if(tap!==null)pushCell(n.ticks,lane,width,'tap',tap,0,ratio);
+                  if(dir!==null)pushCell(n.ticks,lane,width,'dir',dir,0,ratio);
+                });
+              }
+              const standaloneType=n=>{
+                const t=tapTypeOf(n);
+                if(t===5||t===6)return t;
+                if(hiddenHeadSlots.has(slotKey(n)))return t;
+                if(connectedSlots.has(slotKey(n)))return t===2?1:t===8?7:t;
+                return t;
+              };
+              for(const n of notes){
+                if(connected.has(n))continue;
+                const base=baseOf(n),cat=catOf(n),lane=laneOf(n),width=widthOf(n),ratio=ratioOf(n);
+                if(base===3||cat===3){
+                  pushCell(n.ticks,lane,width,'tap',standaloneType(n),0,ratio);
+                  pushCell(n.ticks,lane,width,'dir',flickDir(n.direction),0,ratio);
+                }else if(base===4||cat===8){
+                  const t=tapTypeOf(n);
+                  pushCell(n.ticks,lane,width,'tap',t,0,ratio);
+                  if(Number(n.direction)===1||Number(n.direction)===2||t===5||t===6)
+                    pushCell(n.ticks,lane,width,'dir',flickDir(n.direction),0,ratio);
+                }else{
+                  if(![1,2,5,8,9,10,11,12,13].includes(base)&&cat!==6&&cat!==2&&cat!==9)unknownKind++;
+                  pushCell(n.ticks,lane,width,'tap',standaloneType(n),0,ratio);
+                }
+              }
+              /* ---- 速度比レイヤー（平面・2D再生用。ゲーム画面用にはセル記法も併記する） ---- */
+              const ratioKeys=[...new Set(cells.map(c=>fmt(c.ratio)))].filter(k=>k!=='1').sort((a,b)=>Number(a)-Number(b));
+              const useLayers=ratioKeys.length>0&&ratioKeys.length<=16;
+              if(ratioKeys.length>16)warnings.push(`速度比の種類が${ratioKeys.length}種あるため、2D再生ではノーツ単位の速度比を省略しました`);
+              const layerOfRatio=new Map(ratioKeys.map((k,i)=>[k,i+1]));
+              const layerOf=c=>{
+                if(fmt(c.ratio)!=='1'&&useLayers)return layerOfRatio.get(fmt(c.ratio));
+                return spdTrivial?null:0;
+              };
+              /* ---- 行への符号化 ---- */
+              const gcd2=(a,b)=>b?gcd2(b,a%b):Math.abs(a);
+              const groups=new Map();
+              const addToGroup=(bar,header,kind,layer,off,code,ratio)=>{
+                const key=bar+'|'+header+'|'+(layer===null?'':layer);
+                if(!groups.has(key))groups.set(key,{bar,header,kind,layer,items:[]});
+                groups.get(key).items.push({off,code,ratio:ratio||1});
+              };
+              const bpmIds=new Map();
+              for(const [t,bpm] of bpmTl){
+                if(!bpmIds.has(bpm))bpmIds.set(bpm,(bpmIds.size+1).toString(36).toUpperCase().padStart(2,'0'));
+                const b=barOf(t);addToGroup(b.bar,'08','bpm',null,b.off,bpmIds.get(bpm),1);
+              }
+              for(const c of cells){
+                const b=barOf(c.tick),laneCh=c.lane.toString(36);
+                const header=c.kind==='tap'?'1'+laneCh:c.kind==='dir'?'5'+laneCh:
+                  (c.kind==='slide'?'3':'9')+laneCh+c.ch.toString(36);
+                addToGroup(b.bar,header,c.kind,layerOf(c),b.off,c.type.toString(36)+c.width.toString(36),c.ratio);
+              }
+              const kindOrder={bpm:-1,slide:0,guide:1,tap:2,dir:3};
+              const sublines=[];
+              for(const g of groups.values()){
+                const barLen=bars[g.bar]?bars[g.bar].len:TPB*4;
+                const subs=[];
+                for(const item of g.items.slice().sort((a,b)=>a.off-b.off)){
+                  let sub=subs.find(s=>!s.offs.has(item.off));
+                  if(!sub){sub={offs:new Set(),items:[]};subs.push(sub)}
+                  sub.offs.add(item.off);sub.items.push(item);
+                }
+                for(const sub of subs){
+                  let div=barLen;sub.items.forEach(it=>div=gcd2(div,it.off));
+                  const cellsN=Math.max(1,barLen/div),arr=new Array(cellsN).fill(null);
+                  sub.items.forEach(it=>{arr[it.off/div]=it});
+                  const hasRatio=arr.some(it=>it&&Math.abs(it.ratio-1)>1e-9);
+                  const data=hasRatio
+                    ?arr.map(it=>it?`${it.code},${fmt(it.ratio)} `:'00,1 ').join('')
+                    :arr.map(it=>it?it.code:'00').join('');
+                  sublines.push({bar:g.bar,header:g.header,kind:g.kind,layer:g.layer,
+                    firstOff:Math.min(...sub.items.map(it=>it.off)),data});
+                }
+              }
+              sublines.sort((a,b)=>a.bar-b.bar||kindOrder[a.kind]-kindOrder[b.kind]||
+                (a.header<b.header?-1:a.header>b.header?1:0)||
+                ((a.layer===null?-1:a.layer)-(b.layer===null?-1:b.layer))||a.firstOff-b.firstOff);
+              /* ---- 出力 ---- */
+              const lines=[];
+              if(cleanMeta(meta.title))lines.push('#TITLE "'+cleanMeta(meta.title)+'"');
+              if(cleanMeta(meta.artist))lines.push('#ARTIST "'+cleanMeta(meta.artist)+'"');
+              if(cleanMeta(meta.author))lines.push('#DESIGNER "'+cleanMeta(meta.author)+'"');
+              if(cleanMeta(meta.difficulty))lines.push('#DIFFICULTY "'+cleanMeta(meta.difficulty)+'"');
+              if(meta.playlevel!=null&&cleanMeta(meta.playlevel))lines.push('#PLAYLEVEL "'+cleanMeta(meta.playlevel)+'"');
+              lines.push('#REQUEST "ticks_per_beat 480"');
+              for(const [bpm,id] of bpmIds)lines.push(`#BPM${id}: ${fmt(bpm)}`);
+              if(!spdTrivial)lines.push(tilLine('00',spdTl));
+              if(useLayers)for(const k of ratioKeys){
+                const id=layerOfRatio.get(k),r=Number(k);
+                lines.push(tilLine(id.toString(36).toUpperCase().padStart(2,'0'),spdTl.map(([t,v])=>[t,v*r])));
+              }
+              if(volTl.some(e=>Math.abs(e[1]-1)>1e-9))
+                lines.push('#VOL00: "'+volTl.map(([t,v])=>{const b=barOf(t);return `${b.bar}'${b.off}:${fmt(v)}`}).join(',')+'"');
+              if(!spdTrivial)lines.push('#MEASUREHS 0');
+              let prevBeats=4;
+              bars.forEach((b,i)=>{
+                if(Math.abs(b.beats-prevBeats)>1e-9){lines.push(`#${String(i).padStart(3,'0')}02: ${fmt(b.beats)}`);prevBeats=b.beats}
+              });
+              let curLayer=null,layerStarted=false;
+              for(const sl of sublines){
+                if(!layerStarted||sl.layer!==curLayer){
+                  if(layerStarted||sl.layer!==null)lines.push(sl.layer===null?'#NOSPEED':'#HISPEED '+sl.layer.toString(36));
+                  curLayer=sl.layer;layerStarted=true;
+                }
+                lines.push(`#${String(sl.bar).padStart(3,'0')}${sl.header}: ${sl.data}`);
+              }
+              if(droppedLane)warnings.push(`レーン範囲外のノーツ${droppedLane}個を省略しました`);
+              if(droppedOrphan)warnings.push(`接続先のないノーツ${droppedOrphan}個を省略しました`);
+              if(unknownKind)warnings.push(`未定義の種別のノーツ${unknownKind}個を通常ノーツとして扱いました`);
+              if(chanReuse)warnings.push('スライドの同時接続数が多いため、一部の経路が結合される場合があります');
+              if(bars.length>999)warnings.push('小節数が999を超えるため、後半が正しく表示できない場合があります');
+              return{sus:lines.join('\n')+'\n',warnings,
+                stats:{notes:notes.length,cells:cells.length,chains:normChains.filter(c=>c.length>=2).length,bars:bars.length}};
+            }
+            /* mk-convert-end */
+
+            const MK_API='https://api.unipjsk.com';
+            const mk={tab:'ranking',mode:'daily',diff:'',order:'new_arrival',musicId:null,songTitle:'',
+              items:[],loadedKey:'',req:0,abort:null,chartReq:0,sel:null,sus:'',R:null,name:'',
+              listY:0,tags:null,tagsTried:false,renderedSongs:false};
+            const mkSong=id=>songs.find(s=>s.id===Number(id))||null;
+            const mkDiff=d=>DIFFS.includes(String(d||'').toLowerCase())?String(d).toLowerCase():'master';
+            const mkStatus=t=>{$('#mk-st').textContent=t||''};
+            function mkEndpoint(){
+              const base=MK_API+'/api/user/{user_id}/custom-music-score/published';
+              const params=new URLSearchParams();
+              if(mk.diff)params.append('musicDifficultyType',mk.diff);
+              if(mk.tab==='new')return base+'/tab/new-arrival'+(params.toString()?'?'+params:'');
+              if(mk.tab==='search'){
+                if(mk.searchId)return base+'/search/'+encodeURIComponent(mk.searchId);
+                if(mk.musicId!=null)params.append('musicId',String(mk.musicId));
+                params.append('displayOrderCategory',mk.order);
+                return base+'/search?'+params;
+              }
+              return base+'/tab/ranking/'+(mk.mode==='daily'?'review-count-daily':'review-count')+(params.toString()?'?'+params:'');
+            }
+            function mkNormalize(data){
+              let list=[];
+              if(data&&typeof data==='object'&&data.userCustomMusicScoreInfoJson&&!Array.isArray(data.userCustomMusicScorePublishedList))
+                list=[data];
+              else if(data&&Array.isArray(data.userCustomMusicScorePublishedList))
+                list=data.userCustomMusicScorePublishedList;
+              return list.map(item=>{
+                const info=item.userCustomMusicScoreInfoJson||{};
+                const musicId=Number(info.musicId!=null?info.musicId:item.musicId)||0;
+                return{
+                  id:String(item.userCustomMusicScoreId||info.userCustomMusicScoreId||''),
+                  title:String(info.title||'カスタム譜面'),
+                  author:String(item.userName||''),
+                  musicId,diff:mkDiff(item.musicDifficultyType),
+                  level:Number(item.playLevel)||0,
+                  review:Number(item.reviewCount)||0,play:Number(item.playCount)||0,
+                  desc:String(item.description||''),
+                  tagIds:Array.isArray(item.customMusicScoreTags)?item.customMusicScoreTags:[],
+                  publishedAt:Number(item.publishedAt)||0,
+                  path:String(info.userCustomMusicScorePath||''),
+                  sort:Number(item.customMusicScoreSearchSortValue)
+                };
+              }).filter(it=>/^[0-9a-f]{64}\/[0-9a-f]{64}$/.test(it.path))
+                .sort((a,b)=>(Number.isFinite(a.sort)?a.sort:9999)-(Number.isFinite(b.sort)?b.sort:9999)||b.review-a.review||b.play-a.play);
+            }
+            function mkLoadTags(){
+              if(mk.tagsTried)return;mk.tagsTried=true;
+              jget('customMusicScoreTags.json').then(list=>{
+                if(Array.isArray(list)){mk.tags=new Map(list.map(t=>[Number(t.id),String(t.name||'')]));mkRenderList()}
+              }).catch(()=>{});
+            }
+            async function mkLoad(force){
+              const key=mkEndpoint();
+              if(!force&&mk.loadedKey===key&&mk.items.length){mkRenderList();return}
+              const my=++mk.req;
+              if(mk.abort)mk.abort.abort();
+              mk.abort=typeof AbortController!=='undefined'?new AbortController():null;
+              mkStatus('譜面一覧を取得しています…');$('#mk-results').innerHTML='';$('#mk-cnt').textContent='';
+              try{
+                const r=await fetch(key,{credentials:'omit',referrerPolicy:'no-referrer',
+                  signal:mk.abort?mk.abort.signal:undefined});
+                if(my!==mk.req)return;
+                if(!r.ok)throw new Error(r.status===404?'譜面が見つかりませんでした':'取得に失敗しました（HTTP '+r.status+'）');
+                const text=await r.text();if(my!==mk.req)return;
+                const data=JSON.parse(text.replace(/"userId"\s*:\s*(\d{16,})/g,'"userId":"$1"'));
+                mk.items=mkNormalize(data);mk.loadedKey=key;
+                mkStatus('');mkRenderList();mkLoadTags();
+              }catch(e){
+                if(my!==mk.req||(e&&e.name==='AbortError'))return;
+                mk.items=[];mk.loadedKey='';
+                mkStatus('譜面一覧を取得できませんでした：'+e.message+'。通信状況を確認して再読み込みしてください。');
+                console.error(e);
+              }
+            }
+            function mkVisibleItems(){
+              if(mk.tab!=='ranking')return mk.items;
+              const lo=parseInt($('#mk-lvmin').value,10),hi=parseInt($('#mk-lvmax').value,10);
+              return mk.items.filter(it=>(!Number.isFinite(lo)||it.level>=lo)&&(!Number.isFinite(hi)||it.level<=hi));
+            }
+            function mkRenderList(){
+              const items=mkVisibleItems();
+              mk.renderedSongs=songs.length>0;
+              $('#mk-cnt').textContent=items.length?items.length+'件の譜面':'';
+              if(!items.length){
+                $('#mk-results').innerHTML='<p class="mut pad">条件に合う譜面がありませんでした。</p>';return;
+              }
+              $('#mk-results').innerHTML=items.map((it,i)=>{
+                const song=mkSong(it.musicId);
+                const jk=song?jacket(song):jacket({id:it.musicId});
+                const tags=mk.tags?it.tagIds.map(id=>mk.tags.get(Number(id))).filter(Boolean):[];
+                return `<button type="button" class="mk-item" data-mkidx="${mk.items.indexOf(it)}">
+                  <img data-u="${esc(jk)}" alt="">
+                  <span><b>${esc(it.title)}</b>
+                  <small>${esc(song?song.title:'曲 #'+it.musicId)}${it.author?' ／ '+esc(it.author):''}</small>
+                  <small><span class="dc" style="background:${DCOL[it.diff]}">${DN[it.diff]} Lv${it.level}</span>
+                  評価 ${it.review.toLocaleString()} ／ プレイ ${it.play.toLocaleString()}${it.publishedAt?' ／ '+fd(it.publishedAt):''}</small>
+                  ${tags.length?`<small>${esc(tags.join('・'))}</small>`:''}
+                  ${it.desc?`<small class="mk-desc">${esc(it.desc)}</small>`:''}</span></button>`;
+              }).join('');
+              hydrate($('#mk-results'),1);
+            }
+            function mkApplyGlobals(){
+              const it=mk.sel;if(!it)return;
+              const song=mkSong(it.musicId);
+              cur=null;curD=null;key='';
+              sus=mk.sus;lastR=mk.R;lastName=mk.name;
+              songLabel=`${it.title}-${DN[it.diff]} Lv${it.level}`;
+              songInfo=song
+                ?{get jk(){return(IMG.done.get(jacket(song))||{}).src||jacket(song)},
+                  id:song.id,fs:song.fillerSec||0,title:it.title,diff:it.diff,level:it.level}
+                :{title:it.title,diff:it.diff,level:it.level,id:null,fs:0,jk:''};
+            }
+            function mkDraw(){
+              if(!mk.sus||!mk.sel)return false;
+              try{
+                const S=parseSUS(mk.sus),R=render(S,cfg.zm,cfg.bpc,0,0,vs());
+                mk.R=R;dirty=false;
+                $('#mk-chart').innerHTML=R.svg;
+                toStart($('#mk-chart'),R);
+                mkApplyGlobals();
+                const it=mk.sel,song=mkSong(it.musicId);
+                $('#mk-info').innerHTML=`${song?`<img class="jk" data-u="${esc(jacket(song))}" alt="">`:''}<div>
+                  <h3>${esc(it.title)}</h3>
+                  <div class="mut">${esc(song?song.title:'曲 #'+it.musicId)}${it.author?' ／ 作者 '+esc(it.author):''}</div>
+                  <div class="dcs"><span class="dc" style="background:${DCOL[it.diff]}">${DN[it.diff]} Lv${it.level}</span>
+                  <span class="dc nt">総ノーツ数 ${R.combo.toLocaleString()}</span>
+                  <span class="mut">評価 ${it.review.toLocaleString()} ／ プレイ ${it.play.toLocaleString()}</span></div>
+                  <div class="mut">${esc(origCounts(R))}</div>
+                  ${it.desc?`<div class="mut">${esc(it.desc)}</div>`:''}
+                  ${mk.warnings&&mk.warnings.length?`<div class="mut">変換時の注意 ${mk.warnings.length}件：${esc(mk.warnings.slice(0,3).join(' / '))}${mk.warnings.length>3?' …':''}</div>`:''}
+                  </div>`;
+                hydrate($('#mk-info'),0);
+                return true;
+              }catch(e){
+                $('#mk-cst').textContent='譜面の描画に失敗しました：'+e.message;console.error(e);return false;
+              }
+            }
+            async function mkDecodeScore(text){
+              const norm=String(text).trim().replace(/^data:[^,]+,/,'').replace(/\s+/g,'')
+                .replace(/-/g,'+').replace(/_/g,'/');
+              const padded=norm.padEnd(Math.ceil(norm.length/4)*4,'=');
+              const bin=atob(padded),bytes=new Uint8Array(bin.length);
+              for(let i=0;i<bin.length;i++)bytes[i]=bin.charCodeAt(i);
+              if(typeof DecompressionStream==='undefined')
+                throw new Error('このブラウザはgzip解凍（DecompressionStream）に対応していません');
+              try{
+                const stream=new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'));
+                return await new Response(stream).text();
+              }catch(e){
+                return new TextDecoder().decode(bytes); /* 圧縮されていない場合の保険 */
+              }
+            }
+            async function mkOpen(it){
+              mk.sel=it;mk.sus='';mk.R=null;mk.warnings=[];
+              mk.name=fileSafe(it.title+'_'+it.diff);
+              mk.listY=scrollY;
+              $('#mk-list').hidden=true;$('#mk-chartview').hidden=false;scrollTo(0,0);
+              $('#mk-chart').innerHTML='';$('#mk-info').innerHTML='';
+              const my=++mk.chartReq;
+              $('#mk-cst').textContent='譜面データを取得しています…';
+              try{
+                if(!/^[0-9a-f]{64}\/[0-9a-f]{64}$/.test(it.path))throw new Error('譜面データのパスが不正です');
+                const r=await fetch(MK_API+'/blob/custom-music-score/full/'+it.path,
+                  {credentials:'omit',referrerPolicy:'no-referrer'});
+                if(my!==mk.chartReq)return;
+                if(!r.ok)throw new Error('譜面データの取得に失敗しました（HTTP '+r.status+'）');
+                const text=await r.text();if(my!==mk.chartReq)return;
+                $('#mk-cst').textContent='譜面データを変換しています…';
+                const jsonText=await mkDecodeScore(text);if(my!==mk.chartReq)return;
+                const json=JSON.parse(jsonText);
+                const song=mkSong(it.musicId);
+                const conv=mkConvertScore(json,{title:it.title,artist:song?song.title:'',
+                  author:it.author,difficulty:DN[it.diff],playlevel:it.level});
+                mk.sus=conv.sus;mk.warnings=conv.warnings;
+                if(mkDraw())$('#mk-cst').textContent='';
+              }catch(e){
+                if(my!==mk.chartReq)return;
+                $('#mk-cst').textContent='譜面を開けませんでした：'+e.message;console.error(e);
+              }
+            }
+            function mkEnsure(){
+              if(!$('#mk-chartview').hidden){
+                if(dirty&&mk.sus)mkDraw();
+                return;
+              }
+              if(!mk.loadedKey)mkLoad(false);
+              else if(mk.items.length&&!mk.renderedSongs&&songs.length)mkRenderList();
+            }
+            $$('#p-maker [data-mktab]').forEach(btn=>btn.onclick=()=>{
+              mk.tab=btn.dataset.mktab;mk.searchId='';
+              $$('#p-maker [data-mktab]').forEach(b=>b.setAttribute('aria-selected',String(b===btn)));
+              $('#mk-rank-ctl').hidden=mk.tab!=='ranking';
+              $('#mk-search-ctl').hidden=mk.tab!=='search';
+              if(mk.tab==='search'&&mk.musicId==null&&!mk.searchId){
+                mk.items=[];mk.loadedKey='';mkStatus('譜面IDを入力するか、曲名で検索して曲を選んでください。');
+                $('#mk-results').innerHTML='';$('#mk-cnt').textContent='';return;
+              }
+              mkLoad(false);
+            });
+            $('#mk-rank-mode').onchange=e=>{mk.mode=e.target.value;mkLoad(false)};
+            $('#mk-diff').onchange=e=>{mk.diff=e.target.value;mkLoad(false)};
+            $('#mk-lvmin').oninput=()=>mkRenderList();
+            $('#mk-lvmax').oninput=()=>mkRenderList();
+            $('#mk-reload').onclick=()=>mkLoad(true);
+            $('#mk-order').onchange=e=>{mk.order=e.target.value;if(mk.musicId!=null)mkLoad(false)};
+            const mkIdSearch=()=>{
+              const id=$('#mk-qid').value.trim();
+              if(!id){mkStatus('譜面IDを入力してください。');return}
+              mk.searchId=id;mkLoad(true);
+            };
+            $('#mk-id-go').onclick=mkIdSearch;
+            $('#mk-qid').addEventListener('keydown',e=>{if(e.key==='Enter')mkIdSearch()});
+            $('#mk-qsong').addEventListener('input',e=>{
+              const q=e.target.value.trim().toLowerCase();
+              if(!q){$('#mk-cands').innerHTML='';return}
+              if(!songs.length){$('#mk-cands').innerHTML='<span class="mut">楽曲データを読み込み中です…</span>';return}
+              const hits=songs.filter(s=>String(s.id)===q||(s.title||'').toLowerCase().includes(q)||
+                (s.pronunciation||'').toLowerCase().includes(q)).slice(0,12);
+              $('#mk-cands').innerHTML=hits.length
+                ?hits.map(s=>`<button type="button" data-mksong="${s.id}">#${s.id} ${esc(s.title)}</button>`).join('')
+                :'<span class="mut">候補がありません。</span>';
+            });
+            $('#mk-cands').addEventListener('click',e=>{
+              const btn=e.target.closest('[data-mksong]');if(!btn)return;
+              const song=mkSong(btn.dataset.mksong);if(!song)return;
+              mk.musicId=song.id;mk.songTitle=song.title;mk.searchId='';
+              $('#mk-sel-song').textContent='選択中の曲：#'+song.id+' '+song.title;
+              $('#mk-cands').innerHTML='';
+              mkLoad(true);
+            });
+            $('#mk-results').addEventListener('click',e=>{
+              const btn=e.target.closest('[data-mkidx]');if(!btn)return;
+              const it=mk.items[Number(btn.dataset.mkidx)];if(it)mkOpen(it);
+            });
+            $('#mk-back').onclick=()=>{
+              mk.chartReq++;
+              $('#mk-chartview').hidden=true;$('#mk-list').hidden=false;
+              scrollTo(0,mk.listY);
+            };
+            $('#mk-play').onclick=()=>{if(!mk.sus||!mk.R){st('譜面の読み込みが終わってから再生してください');return}
+              mkApplyGlobals();const h=$('#goP').onclick;if(typeof h==='function')h()};
+            $('#mk-zoom').onclick=()=>{if(!mk.sus||!mk.R){st('譜面の読み込みが終わってから拡大表示してください');return}
+              mkApplyGlobals();const h=$('#goR').onclick;if(typeof h==='function')h()};
+            $('#mk-dlSvg').onclick=()=>{if(!mk.R){st('保存には譜面の表示が必要です');return}saveChart(mk.R,'svg',mk.name)};
+            $('#mk-dlPng').onclick=()=>{if(!mk.R){st('保存には譜面の表示が必要です');return}saveChart(mk.R,'png',mk.name)};
             function showSVG(c,my){
               c=[...new Set(c.filter(Boolean))];let i=0;
               const next=()=>{if(my!==rid)return;const u=c[i++];
@@ -1908,7 +2547,7 @@ window.MMW_DATA={"noteSprites": [[354.0, 1100.0, 708.0, 1286.0], [0.0, 1286.0, 3
     const speedRatios = [];
     if (!data) return { values, speedRatios };
     if (data.includes(',')) {
-      const re = /([0-9a-z]{2}),(-*[0-9]+.?[0-9]*) /g;
+      const re = /([0-9a-z]{2}),(-*[0-9]+(?:\.[0-9]*)?)(?:\s+|$)/g; // 行末セル（trimで末尾空白が消える）も読む
       let m;
       while ((m = re.exec(data))) {
         values.push(m[1].toLowerCase());
@@ -5407,7 +6046,9 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
              setTimeout(()=>{
               if(LY)return;
               if(force&&h&&location.hash!==h){location.replace(h);return} /* 履歴が想定外でも譜面画面へ戻す（hashchange→route） */
-              scrollTo(0,lyY);if(dirty&&sus&&!$('#s-chart').hidden)drawChart();
+              scrollTo(0,lyY);
+              if(dirty&&mk.sus&&!$('#p-maker').hidden&&!$('#mk-chartview').hidden)mkDraw();
+              else if(dirty&&sus&&!$('#s-chart').hidden)drawChart();
              },force?60:0);
             }
             window.__closeLayer=()=>closeLayer(); /* レイヤー内の「戻る」ボタンから呼ぶ */
@@ -5553,7 +6194,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
             document.addEventListener('keydown',e=>{if(e.key!=='Escape')return;if(nav.classList.contains('open')){setNav(false);$('#menu').focus()}});
 
             /* ---- Router: #home / #songs / #songs/ID / #songs/ID/DIFF / #settings ---- */
-            const TITLES={home:'ホーム',songs:'曲を探す',original:'オリジナル譜面',settings:'設定'};
+            const TITLES={home:'ホーム',songs:'曲を探す',original:'オリジナル譜面',maker:'譜面メーカー',settings:'設定'};
             function route(){
               const[p0,id,d]=location.hash.slice(1).split('/'),p=TITLES[p0]?p0:'home';
               if(!$('#p-songs').hidden&&!$('#s-list').hidden)listY=$('#list').scrollTop;
@@ -5563,6 +6204,7 @@ window.MMW_FX_PROFILES_1 = {"fx_lane_critical":{"n":"white","tf":{"p":[0.0,-0.01
               $('#ttl').textContent=TITLES[p];document.title=TITLES[p]+' | プロセカ 譜面ビューア';
               if(p==='settings'){sync();drawPv();kcRefresh()}
               if(p==='original'&&dirty&&origSus)drawOriginalChart();
+              if(p==='maker')mkEnsure();
               if(p==='songs'){
                 const s=songs.find(x=>x.id==id),dd=s&&diffs[s.id]&&diffs[s.id][d]?d:null,stg=s?(dd?'chart':'diff'):'list';
                 ['list','diff','chart'].forEach(n=>$('#s-'+n).hidden=n!==stg);
